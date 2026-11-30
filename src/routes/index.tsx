@@ -22,6 +22,7 @@ import { ArticlesLoading } from "@/features/newWeb/components/articles/ArticlesL
 import { Privacy } from "../screens/public/Privacy";
 import { Cookies } from "../screens/public/Cookies";
 import { Terms } from "../screens/public/Terms";
+import { Hola } from "@/features/hola/screens/Hola";
 import { InstagramCallback } from "../features/settings/screens/InstagramCallback";
 import { LinkedInCallback } from "../features/settings/screens/LinkedInCallback";
 import { PreviewProjects } from "../features/postPreview/screens/PreviewProjects";
@@ -41,6 +42,7 @@ export const AppRoutes = () => (
     <Route path="/privacy" element={<Privacy />} />
     <Route path="/cookies" element={<Cookies />} />
     <Route path="/terms" element={<Terms />} />
+    <Route path="/hola" element={<Hola />} />
     <Route element={<NonAuthenticatedRoute />}>
       <Route path="/login" element={<LoginScreen />} />
       <Route path="/register" element={<RegisterScreen />} />

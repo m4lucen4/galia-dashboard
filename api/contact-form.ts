@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { escapeHtml, toSingleLine, toText } from "./_lib/html";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -20,7 +21,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { nombre, empresa, telefono, email, mensaje } = req.body;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nombre = toText(body.nombre);
+    const empresa = toText(body.empresa);
+    const telefono = toText(body.telefono);
+    const email = toText(body.email);
+    const mensaje = toText(body.mensaje);
+    const safe = {
+      nombre: escapeHtml(nombre),
+      empresa: escapeHtml(empresa),
+      telefono: escapeHtml(telefono),
+      email: escapeHtml(email),
+      mensaje: escapeHtml(mensaje),
+    };
 
     if (!nombre || !email || !mensaje) {
       return res
@@ -32,7 +45,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { data, error } = await resend.emails.send({
       from: "Formulario Contacto <noreply@mocklab.app>",
       to: ["hola@mocklab.app"],
-      subject: `Nuevo mensaje de contacto de ${nombre}`,
+      subject: `Nuevo mensaje de contacto de ${toSingleLine(nombre)}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
           <div style="text-align: center; margin-bottom: 30px;">
@@ -45,28 +58,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
                 <td style="padding: 8px 0; font-weight: bold; color: #495057; width: 120px;">Nombre:</td>
-                <td style="padding: 8px 0;">${nombre}</td>
+                <td style="padding: 8px 0;">${safe.nombre}</td>
               </tr>
               ${
                 empresa
                   ? `
               <tr>
                 <td style="padding: 8px 0; font-weight: bold; color: #495057;">Empresa:</td>
-                <td style="padding: 8px 0;">${empresa}</td>
+                <td style="padding: 8px 0;">${safe.empresa}</td>
               </tr>
               `
                   : ""
               }
               <tr>
                 <td style="padding: 8px 0; font-weight: bold; color: #495057;">Email:</td>
-                <td style="padding: 8px 0;">${email}</td>
+                <td style="padding: 8px 0;">${safe.email}</td>
               </tr>
               ${
                 telefono
                   ? `
               <tr>
                 <td style="padding: 8px 0; font-weight: bold; color: #495057;">Teléfono:</td>
-                <td style="padding: 8px 0;">${telefono}</td>
+                <td style="padding: 8px 0;">${safe.telefono}</td>
               </tr>
               `
                   : ""
@@ -76,7 +89,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           
           <div style="background-color: #fff; border: 1px solid #dee2e6; padding: 20px; border-radius: 6px; margin: 20px 0;">
             <h4 style="margin-top: 0; color: #495057;">Mensaje:</h4>
-            <p style="line-height: 1.6; color: #333; white-space: pre-wrap;">${mensaje}</p>
+            <p style="line-height: 1.6; color: #333; white-space: pre-wrap;">${safe.mensaje}</p>
           </div>
           
           <hr style="margin: 30px 0; border: none; border-top: 1px solid #e9ecef;">
