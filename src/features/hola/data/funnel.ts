@@ -20,7 +20,7 @@ export const getQuestions = (answers: Answers): Question[] => {
   return [
     {
       key: "web",
-      title: "¿Tu estudio ya tiene web?",
+      title: "¿Tu empresa ya tiene web?",
       sub: "Así sabemos desde dónde partimos.",
       options: [["yes", "Sí, ya tengo web"], ["no", "Todavía no"]],
     },

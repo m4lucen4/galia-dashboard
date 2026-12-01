@@ -21,6 +21,14 @@ const socialManagementFeatures = [
   "Constructor web incluido",
   "Fotografía e identidad, si lo necesitas",
 ];
+const DIGITAL_COMMUNICATION_MONTHLY_PRICE = 45000;
+
+const digitalCommunicationFeatures = [
+  "Estrategia de comunicación",
+  "Planificación de contenido",
+  "Elaboración de contenido",
+  "Actualización multicanal (redes sociales, web y portfolio)",
+];
 
 export const PricingSectionView = ({ value, onChange }: BillingToggleProps) => {
   const annual = value === "annual";
@@ -66,6 +74,15 @@ export const PricingSectionView = ({ value, onChange }: BillingToggleProps) => {
       features: socialManagementFeatures,
       action: <ButtonLink href="#contacto" className="bg-[#d8e4d6] py-4 text-[#010000] hover:bg-[#d8e4d6] hover:text-[#010000] focus-visible:outline-[#fbea71]!">Hablemos</ButtonLink>,
     },
+    {
+      label: "Comunicación digital 360º",
+      tone: "mint",
+      price: <><span aria-describedby="pricing-tax-note">{formatMoney(DIGITAL_COMMUNICATION_MONTHLY_PRICE)}*</span><span className="ml-1.5 inline-block text-base tracking-normal">/mes</span></>,
+      secondary: "A partir de · Facturación mensual",
+      features: digitalCommunicationFeatures,
+      addon: <p className="italic">Disponibilidad limitada</p>,
+      action: <ButtonLink href="#contacto" className="py-4 focus-visible:outline-[#010000]">Consultar disponibilidad</ButtonLink>,
+    },
   ];
 
   return (
@@ -77,7 +94,7 @@ export const PricingSectionView = ({ value, onChange }: BillingToggleProps) => {
           </SectionTitle>
           <BillingToggle value={value} onChange={onChange} />
         </div>
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {cards.map((card) => <PricingCard key={card.label} {...card} />)}
         </div>
         <p id="pricing-tax-note" className="font-['Geist_Mono',monospace] text-[13px]">*Impuestos no incluidos</p>
