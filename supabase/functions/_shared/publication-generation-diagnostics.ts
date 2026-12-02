@@ -45,19 +45,3 @@ export function sanitizeDiagnostic(value: unknown): ProviderDiagnostic {
   if (typeof source.normalizedLineBreaks === "boolean") result.normalizedLineBreaks = source.normalizedLineBreaks;
   return result;
 }
-
-export function responseDiagnostic(value: unknown): ProviderDiagnostic {
-  const response = object(value);
-  const usage = object(response.usage);
-  const reason = object(response.incomplete_details).reason;
-  return sanitizeDiagnostic({
-    reason: "completed",
-    responseStatus: responseStatuses.find((status) => status === response.status) ?? "unknown",
-    ...(reason === undefined || reason === null ? {} : {
-      incompleteReason: incompleteReasons.find((known) => known === reason) ?? "other",
-    }),
-    inputTokens: usage.input_tokens,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: object(usage.output_tokens_details).reasoning_tokens,
-  });
-}

@@ -58,7 +58,7 @@ export function createHandler(env: Environment, fetcher: typeof fetch = fetch) {
 
       const url = required(env, "SUPABASE_URL").replace(/\/$/u, "");
       const serviceKey = required(env, "SUPABASE_SERVICE_ROLE_KEY");
-      const apiKey = required(env, "OPENAI_API_KEY");
+      const apiKey = required(env, "ANTHROPIC_API_KEY");
       let model: string;
       try { model = modelFromEnv(env); } catch { throw new IterationError("not_ready"); }
 
