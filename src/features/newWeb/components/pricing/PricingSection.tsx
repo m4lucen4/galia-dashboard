@@ -12,7 +12,7 @@ const professionalFeatures = [
   "Instagram y LinkedIn",
   "Prompt personalizado con tu tono",
 ];
-const SOCIAL_MANAGEMENT_MONTHLY_PRICE = 19900;
+const SOCIAL_MANAGEMENT_MONTHLY_PRICE = 18000;
 
 const socialManagementFeatures = [
   "Hasta 10 publicaciones al mes por cada red social (Instagram y LinkedIn)",
@@ -38,7 +38,7 @@ export const PricingSectionView = ({ value, onChange }: BillingToggleProps) => {
     {
       label: "Profesional",
       tone: "yellow",
-      price: <><span aria-describedby="pricing-tax-note">{formatMoney(monthlyEquivalent)}*</span><span className="ml-1.5 inline-block text-base tracking-normal">/mes{annual ? " equivalente" : ""}</span></>,
+      price: <><span aria-describedby="pricing-tax-note">{formatMoney(monthlyEquivalent)}*</span><span className="inline-block text-base tracking-normal">/mes{annual ? " equivalente" : ""}</span></>,
       secondary: annual
         ? <span aria-describedby="pricing-tax-note">{formatMoney(SUBSCRIPTION_PRICES.annual)}* al año · Facturación anual</span>
         : "Facturación mensual",
@@ -69,15 +69,17 @@ export const PricingSectionView = ({ value, onChange }: BillingToggleProps) => {
     {
       label: "Gestión de redes sociales",
       tone: "outline",
-      price: <><span aria-describedby="pricing-tax-note">{formatMoney(socialManagementMonthlyEquivalent)}*</span><span className="ml-1.5 inline-block text-base tracking-normal">/mes{annual ? " equivalente" : ""}</span></>,
-      secondary: `Plan Profesional incluido · Facturación ${annual ? "anual" : "mensual"}`,
+      price: <><span aria-describedby="pricing-tax-note">{formatMoney(socialManagementMonthlyEquivalent)}*</span><span className="inline-block text-base tracking-normal">/mes{annual ? " equivalente" : ""}</span></>,
+      secondary: annual
+        ? <><span aria-describedby="pricing-tax-note">{formatMoney(socialManagementMonthlyEquivalent * 12)}* al año</span> · Plan Profesional incluido · Facturación anual</>
+        : "Plan Profesional incluido · Facturación mensual",
       features: socialManagementFeatures,
       action: <ButtonLink href="#contacto" className="bg-[#d8e4d6] py-4 text-[#010000] hover:bg-[#d8e4d6] hover:text-[#010000] focus-visible:outline-[#fbea71]!">Hablemos</ButtonLink>,
     },
     {
       label: "Comunicación digital 360º",
       tone: "mint",
-      price: <><span aria-describedby="pricing-tax-note">{formatMoney(DIGITAL_COMMUNICATION_MONTHLY_PRICE)}*</span><span className="ml-1.5 inline-block text-base tracking-normal">/mes</span></>,
+      price: <><span aria-describedby="pricing-tax-note">{formatMoney(DIGITAL_COMMUNICATION_MONTHLY_PRICE)}*</span><span className="inline-block text-base tracking-normal">/mes</span></>,
       secondary: "A partir de · Facturación mensual",
       features: digitalCommunicationFeatures,
       addon: <p className="italic">Disponibilidad limitada</p>,

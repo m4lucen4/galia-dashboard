@@ -17,7 +17,7 @@ export const PricingCard = ({
 }: PricingCardProps) => (
   <article
     className={twMerge(
-      "flex min-w-0 flex-col gap-4.5 rounded-4xl border-[1.5px] p-6 md:p-9",
+      "flex min-w-0 flex-col gap-4.5 rounded-4xl border-[1.5px] p-6 md:row-span-6 md:grid md:grid-rows-subgrid md:p-9",
       tone === "yellow" && "border-[#fbea71] bg-[#fbea71] text-[#010000]",
       tone === "mint" && "border-[#d8e4d6] bg-[#d8e4d6] text-[#010000]",
       tone === "outline" && "border-[#d8e4d6] bg-transparent text-[#d8e4d6]",
@@ -33,10 +33,10 @@ export const PricingCard = ({
         tone === "outline" && "border-[#d8e4d6] bg-transparent text-[#d8e4d6]",
       )}>{label}</Pill>
     </h3>
-    <div className="min-w-0 font-['Geist_Mono',monospace] text-[clamp(2rem,4.1667vw,3.75rem)] leading-[1.1] tracking-[-0.05em] wrap-anywhere">
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 font-['Geist_Mono',monospace] text-[clamp(2rem,4.1667vw,3.75rem)] leading-[1.1] tracking-[-0.05em] xl:text-[2.875rem]">
       {price}
     </div>
-    <div className="font-['Geist_Mono',monospace] text-[13px]">{secondary}</div>
+    <div className="font-['Geist_Mono',monospace] text-[13px] leading-[1.4]">{secondary}</div>
     {action}
     <ul className="flex flex-col gap-2.5">
       {features.map((feature) => <li key={feature}>{feature}</li>)}
