@@ -1,6 +1,6 @@
 # Publication iteration ("Iterar publicación")
 
-Creates a new version of a preview publication's text with OpenAI. Replaces the n8n workflow "Iteración de publicaciones", which accepted unauthenticated `GET ?id=&instructions=` calls.
+Creates a new version of a preview publication's text with Anthropic Claude. Replaces the n8n workflow "Iteración de publicaciones", which accepted unauthenticated `GET ?id=&instructions=` calls.
 
 ## Flow
 
@@ -10,7 +10,7 @@ Creates a new version of a preview publication's text with OpenAI. Replaces the 
    - Authorizes the user: the preview owner, an admin, or the project owner or assigned editor (`private.publication_generation_authorized`).
    - Creates a content-free receipt keyed by `(actor, requestId)`.
    - Returns the source text. The source is the main version, or the first version if none is main, or `description_rich` if there are no versions.
-4. The function splits a trailing credits/hashtags block off the source text (see below) and makes one synchronous OpenAI Responses call with a 50 s timeout.
+4. The function splits a trailing credits/hashtags block off the source text (see below) and makes one synchronous Anthropic Messages call (shared client `_shared/anthropic-messages.ts`, `effort: low`, `max_tokens: 8192`) with a 50 s timeout.
 5. `publication_iteration_finish`:
    - Locks the preview row and re-checks authorization.
    - Appends the new version with a UUID text id, makes it the main version and unmarks the previous main, all in one transaction.
@@ -27,7 +27,7 @@ Creates a new version of a preview publication's text with OpenAI. Replaces the 
 | Same `requestId` replays the stored result and makes no new provider call | `publication_iteration_begin` |
 | Maximum 10 versions (`version_limit`) | begin and finish |
 | Instructions ≤ 200 characters, sent in the request body | `parseIterationRequest` |
-| Model: `OPENAI_GENERATION_MODEL` (same as generation) | `modelFromEnv` |
+| Model: `GENERATION_MODEL` (same as generation, default `claude-sonnet-5-5`) | `modelFromEnv` |
 
 ## Credits and hashtags
 
@@ -54,7 +54,7 @@ Diagnostics stored in `publication_iteration_requests.diagnostics` are content-f
 
 ## Configuration
 
-Secrets: `OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and the optional `OPENAI_GENERATION_MODEL`. These are already configured for generation.
+Secrets: `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and the optional `GENERATION_MODEL`. They are shared with generation. `OPENAI_API_KEY` and `OPENAI_GENERATION_MODEL` are no longer read.
 
 The old variable `VITE_SUPABASE_FUNCTION_N8N_ITERATE_PUBLICATION` is no longer read by this branch's client.
 

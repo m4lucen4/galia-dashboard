@@ -29,8 +29,10 @@ export function createHandler(env: Environment, fetcher: typeof fetch = fetch) {
         try {
           validateSnapshot(claim.snapshot);
           if (!supportedPromptVersion(claim.promptVersion)) throw new GenerationError("internal_error");
+          // The configured model wins over claim.model: jobs created before a provider
+          // change store a model the current provider cannot serve (requested_model stays as history).
           const generated = claim.snapshot.requiredAI
-            ? await generateText(claim.snapshot, claim.slot, claim.model, config.apiKey, fetcher, claim.promptVersion)
+            ? await generateText(claim.snapshot, claim.slot, config.model, config.apiKey, fetcher, claim.promptVersion)
             : undefined;
           result = {
             description: composeDescription(claim.snapshot, generated), model: generated?.model ?? null,

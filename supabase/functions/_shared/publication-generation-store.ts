@@ -46,9 +46,12 @@ export interface Claim {
   promptVersion: string;
 }
 
+// GENERATION_MODEL is shared by generate-project, the worker and iterate-publication:
+// the entry's model must equal the worker heartbeat or starts answer not_ready.
+// Only Claude models are accepted; a leftover OpenAI value fails closed.
 export function modelFromEnv(env: Environment): string {
-  const model = env("OPENAI_GENERATION_MODEL") ?? DEFAULT_MODEL;
-  if (!/^[a-zA-Z0-9._:-]{1,120}$/.test(model)) throw new GenerationError("not_ready");
+  const model = env("GENERATION_MODEL")?.trim() || DEFAULT_MODEL;
+  if (!/^claude-[a-zA-Z0-9._:-]{1,113}$/.test(model)) throw new GenerationError("not_ready");
   return model;
 }
 
@@ -61,7 +64,7 @@ function required(env: Environment, key: string): string {
 export function workerConfig(env: Environment) {
   return {
     serviceKey: required(env, "SUPABASE_SERVICE_ROLE_KEY"),
-    apiKey: required(env, "OPENAI_API_KEY"),
+    apiKey: required(env, "ANTHROPIC_API_KEY"),
     model: modelFromEnv(env),
   };
 }
