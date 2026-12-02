@@ -137,7 +137,14 @@ function parseGeneratedText(
     diagnostic.normalizedLineBreaks = true;
   }
   if (/[<>]/u.test(normalized)) throw invalid("markup_not_allowed");
+  // Claude tends to append hashtags. They are added deterministically from the keywords
+  // (see hashtags()), so drop the model's trailing run and unmark inline ones (#casa -> casa).
+  normalized = normalized
+    .replace(/(?:\s*#[\p{L}\p{N}_]+)+\s*$/u, "")
+    .replace(/#(?=[\p{L}\p{N}_])/gu, "");
   if (/#/u.test(normalized)) throw invalid("hashtags_not_allowed");
+  if (!normalized.trim()) throw invalid("empty_text");
+  diagnostic.wordCount = wordCount(normalized);
   return { paragraph: normalized.trim(), model, diagnostic };
 }
 
