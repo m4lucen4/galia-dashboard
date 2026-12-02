@@ -11,13 +11,15 @@ Branch: feat/claude-generation-provider. Deployment and environment configuratio
 - S6: Existing guarantees stay: closed diagnostics accepted by the SQL `finish_with_diagnostics` allowlist, no raw provider bodies logged or persisted, the same validation rules (no markup, no `#` in generation, length bounds), the same failure codes.
 
 ## Tasks
-- T1 [S1-S6] Shared Anthropic Messages client + generation worker/entry migration — inline — commit: pending
-- T2 [S1-S4, S6] Iteration migration (iterate-publication) — inline — commit: pending
-- T3 [S3] Docs (docs/publication-generation.md, docs/publication-iteration.md) — inline — commit: pending
-- T4 [S1-S6] Verification: type check + scripted fake-provider run (scratch, not committed) + independent verify (Risk item 5) — pending
+- T1 [S1-S6] Shared Anthropic Messages client + generation worker/entry migration — inline — commit: 82d955e
+- T2 [S1-S4, S6] Iteration migration (iterate-publication) — inline — commit: 82d955e
+- T3 [S3] Docs (docs/publication-generation.md, docs/publication-iteration.md) — inline — commit: 82d955e
+- T4 [S1-S6] Verification: type check + scripted fake-provider run (scratch, not committed) + independent verify (Risk item 5) — done
 - T5 Deploy: configure ANTHROPIC_API_KEY / GENERATION_MODEL in Supabase and deploy generate-project, process-publication-generation, iterate-publication together — blocked: user authorization
 
 ## Log
 - L1: "el cambio es que ahora mismo se está usando openai (chat gpt y creo que es el modelo gpt 6 luna) y quiero cambiar a modelos de anthropic (me interesa probar sonnet 5.5 u opus 5.5), investiga como hacer los cambios (creo que hay que mirar las edge functions de supabase) y elabora un plan de acción para hacer la migración a los modelos de claude"
 - L2: Decisions: Sonnet 5.5; solo Claude; mantener prompts actuales. User: "Sí, implementa" (code + docs on a new branch, no deploy).
 - L3: Evidence: DB requested_model = gpt-6-luna (41 jobs); readiness heartbeat gpt-6-luna; retryable jobs: 1 failed + 2 partial. anthropic-version 2026-10-21 (rejects temperature/top_p/top_k).
+- L4: T1-T3 in 82d955e (484 authored lines incl. this document; single slice: one behavior). deno check of the 6 touched entry/shared modules: OK. Scratch fake-provider check vs base copy (/tmp, not committed): 51 PASS / 0 FAIL (S1-S6, incl. prompt byte-identity and old gpt-6-luna claim -> claude-sonnet-5-5).
+- L5: Independent verify (gentle-ai-verify): S1-S6 PASS, docs drift only. Native review lineage review-83a28e2e0d58625b approved (risk/resilience/reliability) with 3 advisory findings: final diagnostic sanitize in generateText, no committed tests (project convention: no test suite), rollback is fix-forward. Follow-up commit fixes sanitize, stale OpenAI docs/README and documents the rollback; check rerun 51/0.

@@ -1,6 +1,6 @@
 import { GenerationError } from "./publication-generation-errors.ts";
 
-import { type DiagnosticReason, type ProviderDiagnostic } from "./publication-generation-diagnostics.ts";
+import { sanitizeDiagnostic, type DiagnosticReason, type ProviderDiagnostic } from "./publication-generation-diagnostics.ts";
 
 import { extractMessagesText, type MessagesInput, ProviderError, sendMessages } from "./anthropic-messages.ts";
 
@@ -261,5 +261,6 @@ export async function generateText(
     throw error instanceof ProviderError ? generationError(error) : error;
   }
   // Only v2 uses the nested schema whose line breaks may be normalized.
-  return parseGeneratedText(result.text, result.model, result.diagnostic, promptVersion === PROMPT_VERSION);
+  const parsed = parseGeneratedText(result.text, result.model, result.diagnostic, promptVersion === PROMPT_VERSION);
+  return { ...parsed, diagnostic: sanitizeDiagnostic(parsed.diagnostic) };
 }
