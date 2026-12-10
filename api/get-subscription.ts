@@ -10,6 +10,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
     if (!record) return res.status(200).json(null);
+    // Manually managed subscriptions (no Stripe subscription): the database row is the source of truth.
+    if (!record.stripe_subscription_id) return res.status(200).json({ ...record, catalog_version: "legacy" });
     const stripe = stripeClient();
     const subscription = await stripe.subscriptions.retrieve(record.stripe_subscription_id);
     const base = newBaseItem(subscription);
