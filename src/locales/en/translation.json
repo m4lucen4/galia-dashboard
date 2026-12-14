@@ -482,7 +482,7 @@
     "createProject": "Create project",
     "create": "Create",
     "createFromScratch": "Create from scratch",
-    "createFromMultimedia": "Create from multimedia",
+    "createFromMultimedia": "Create from photos with AI",
     "cleanFilters": "Clear filters",
     "allStates": "All statuses",
     "allOwners": "All owners",
@@ -569,7 +569,7 @@
     "imagesSelected": "images selected",
     "viewAnalytics": "View analytics",
     "multimedia": {
-      "title": "Create from multimedia",
+      "title": "Create from photos with AI",
       "description": "Drag a folder or loose images (or pick them from your phone). Optimized versions are generated in your browser, analyzed with AI, and you can review the project before saving it.",
       "ownerHint": "Choose the user who owns the project. Images are stored in their file space.",
       "selectOwnerFirst": "Select a user to enable the drop zone.",
