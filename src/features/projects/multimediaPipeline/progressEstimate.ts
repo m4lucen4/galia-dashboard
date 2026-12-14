@@ -43,28 +43,47 @@ interface BatchProgress {
 }
 
 /**
- * Remaining time of the AI photo-batch phase: elapsed time per completed batch
- * since this run started (batches may complete several at a time, so this is an
- * average). Hidden until one batch has completed, and outside the batch phase
- * (later phases have no batch count). Call `observe` on every poll.
+ * Remaining time of the AI photo-batch phase, estimated by STEPS: the server
+ * analyses several batches per step, so `batchesDone` advances in jumps
+ * (4 + 4 + 4 + 1 for 13 batches), not one at a time. Each poll where it
+ * increases counts as one completed step; the batches per step are the largest
+ * jump observed (the parallelism), the step duration is the average time since
+ * this run started (a jump seen late, or two steps seen in one poll, shift
+ * both numbers together). remaining = ceil(batches left / batches per step)
+ * × average step duration, minus the part of the current step already elapsed.
+ * Hidden until one step has completed, outside the batch phase (later phases
+ * have no batch count) and when the batches are done. Call it on every poll.
  */
 export const createAnalysisEtaEstimator = (now: () => number = Date.now) => {
   const startedAt = now();
   let baseDone: number | null = null;
   let baseAt = startedAt;
+  let lastDone = 0;
+  let lastJumpAt = startedAt;
+  let steps = 0;
+  let batchesPerStep = 0;
 
   return (progress: BatchProgress | null): number | null => {
     if (!progress || progress.phase !== "photos") return null;
     const total = progress.batchesTotal;
     const done = progress.batchesDone ?? 0;
     if (!total) return null;
+    const at = now();
     if (baseDone === null) {
       // A resumed job may already have batches done: only count what happens now.
       baseDone = done;
-      baseAt = done === 0 ? startedAt : now();
+      lastDone = done;
+      baseAt = done === 0 ? startedAt : at;
+      lastJumpAt = baseAt;
+    } else if (done > lastDone) {
+      steps += 1;
+      batchesPerStep = Math.max(batchesPerStep, done - lastDone);
+      lastDone = done;
+      lastJumpAt = at;
     }
-    const completed = done - baseDone;
-    if (completed < 1 || done >= total) return null;
-    return ((now() - baseAt) / completed) * (total - done);
+    if (steps < 1 || done >= total) return null;
+    const averageStep = (lastJumpAt - baseAt) / steps;
+    const remainingSteps = Math.ceil((total - done) / batchesPerStep);
+    return Math.max(0, remainingSteps * averageStep - Math.min(averageStep, at - lastJumpAt));
   };
 };

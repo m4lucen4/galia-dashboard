@@ -209,6 +209,36 @@ export interface PhotoTags {
   elementos_arquitectonicos: string[];
 }
 
+// Marker of a permanent batch failure (see AnalysisState.permanentFailure). `jobId` scopes it to the job that
+// wrote it: a resumed job copies the batch_state but has another id, so it ignores the marker and retries.
+export interface PermanentFailure {
+  jobId: string;
+  code: StepErrorCode;
+  userMessage?: string;
+  diagnostic?: StepDiagnostic;
+}
+
+function readPermanentFailure(value: unknown): PermanentFailure | undefined {
+  if (!record(value) || typeof value.jobId !== "string" || typeof value.code !== "string" ||
+    !Object.hasOwn(stepMessages, value.code)) return undefined;
+  const diagnostic: StepDiagnostic = {};
+  if (record(value.diagnostic)) {
+    const source = value.diagnostic;
+    if (typeof source.httpStatus === "number" && Number.isFinite(source.httpStatus)) diagnostic.httpStatus = source.httpStatus;
+    if (typeof source.reason === "string" && /^[a-z_]{1,64}$/u.test(source.reason)) diagnostic.reason = source.reason;
+    if (typeof source.message === "string") diagnostic.message = source.message.slice(0, 200);
+    if (typeof source.retryAfterSeconds === "number" && Number.isFinite(source.retryAfterSeconds)) {
+      diagnostic.retryAfterSeconds = source.retryAfterSeconds;
+    }
+  }
+  return {
+    jobId: value.jobId,
+    code: value.code as StepErrorCode,
+    ...(typeof value.userMessage === "string" && value.userMessage ? { userMessage: value.userMessage.slice(0, 300) } : {}),
+    ...(Object.keys(diagnostic).length > 0 ? { diagnostic } : {}),
+  };
+}
+
 export interface AnalysisState {
   nextBatch: number;
   photos: PhotoTags[];
@@ -220,8 +250,14 @@ export interface AnalysisState {
   titulo?: string;
   /** Model of the editorial call (the job's main model). */
   model?: string;
-  /** Model of the per-photo batch calls (latest batch response). */
+  /** Model of the per-photo batch calls (latest batch response; the main model once the fallback happened). */
   batchModel?: string;
+  /** The provider rejected the request for the batch model (400/404/422) and the main model took over:
+   *  every later step of the job (and a resume that carries this state) goes straight to the main model. */
+  batchModelFallback?: boolean;
+  /** A batch failed permanently while others succeeded: the successes are checkpointed together with this
+   *  marker and the next claim of THIS job (same `jobId`) fails with it without calling the provider. */
+  permanentFailure?: PermanentFailure;
   // Description retries: corrective feedback for the next prompt (persisted across claims).
   descriptionAttempts?: number;
   descriptionFeedback?: { words: number; previous: string };
@@ -244,8 +280,9 @@ export interface FailedBatch { index: number; code: StepErrorCode; retry: boolea
 export type StepResult =
   | {
     kind: "checkpoint"; state: AnalysisState; progress: Record<string, unknown>;
-    /** Parallel step where some batches failed with retryable errors while others were checkpointed:
-     *  seconds the worker waits before waking itself (provider retry-after / backoff). */
+    /** Parallel step where some batches failed with retryable errors only while others were checkpointed:
+     *  seconds the worker waits before waking itself (provider retry-after / backoff). Never set when a
+     *  failure is permanent (the state then carries `permanentFailure` and the job fails at the next claim). */
     retryDelaySeconds?: number;
     /** Batches of this step that failed (and will run again); for the worker log only. */
     failedBatches?: FailedBatch[];
@@ -295,6 +332,8 @@ export function readState(raw: unknown): AnalysisState {
     ...(typeof source.titulo === "string" ? { titulo: source.titulo } : {}),
     ...(typeof source.model === "string" ? { model: source.model } : {}),
     ...(typeof source.batchModel === "string" ? { batchModel: source.batchModel } : {}),
+    ...(source.batchModelFallback === true ? { batchModelFallback: true } : {}),
+    ...(readPermanentFailure(source.permanentFailure) ? { permanentFailure: readPermanentFailure(source.permanentFailure) } : {}),
     ...(typeof source.descriptionAttempts === "number" && Number.isInteger(source.descriptionAttempts) &&
       source.descriptionAttempts >= 0 ? { descriptionAttempts: source.descriptionAttempts } : {}),
     ...(record(source.descriptionFeedback) && typeof source.descriptionFeedback.words === "number" &&
@@ -406,7 +445,7 @@ export function createLimiter(max: number) {
 }
 
 // Raw image bytes held by the batches of one step (see MAX_STEP_IMAGE_BYTES).
-class StepBytes {
+export class StepBytes {
   used = 0;
   readonly max: number;
   constructor(max: number) { this.max = max; }
@@ -420,11 +459,13 @@ class BatchDeferred extends Error {
 class BatchBytes {
   taken = 0;
   deferred = false;
+  private closed = false;
   private readonly step: StepBytes;
   private readonly exempt: boolean;
   constructor(step: StepBytes, exempt: boolean) { this.step = step; this.exempt = exempt; }
   take(bytes: number): boolean {
-    if (this.deferred) return false;
+    // After release() nothing may be added: a late sibling download would leak its bytes.
+    if (this.deferred || this.closed) return false;
     if (!this.exempt && this.step.used + bytes > this.step.max) {
       this.deferred = true;
       this.release();
@@ -435,6 +476,7 @@ class BatchBytes {
     return true;
   }
   release() {
+    this.closed = true;
     this.step.used -= this.taken;
     this.taken = 0;
   }
@@ -446,6 +488,8 @@ interface ImageContext {
   /** Absolute time (ms) by which every image of the step must have been read. */
   deadline: number;
   bytes?: BatchBytes;
+  /** Aborted when the batch fails so its sibling downloads stop (set per photoBlocks call). */
+  signal?: AbortSignal;
 }
 
 function newImageContext(bytes?: BatchBytes, shared?: Pick<ImageContext, "limit" | "deadline">): ImageContext {
@@ -467,11 +511,13 @@ async function downloadImage(
   url: string, stem: string, fetcher: typeof fetch, context: ImageContext,
 ): Promise<ContentBlock> {
   if (context.bytes?.deferred) throw new BatchDeferred();
+  if (context.signal?.aborted) throw new StepError("image_unavailable", true); // a sibling already failed
   // The per-image timeout covers headers and body; the phase deadline bounds the whole step.
   const timeout = Math.min(IMAGE_FETCH_TIMEOUT_MS, context.deadline - Date.now());
   if (timeout <= 0) throw new StepError("image_unavailable", true);
   let response: Response;
-  try { response = await fetcher(url, { signal: AbortSignal.timeout(timeout) }); } catch {
+  const signal = context.signal ? AbortSignal.any([AbortSignal.timeout(timeout), context.signal]) : AbortSignal.timeout(timeout);
+  try { response = await fetcher(url, { signal }); } catch {
     throw new StepError("image_unavailable", true);
   }
   if (!response.ok) {
@@ -494,6 +540,7 @@ async function downloadImage(
     });
   }
   if (bytes.length === 0) throw new StepError("image_unavailable", false);
+  if (context.signal?.aborted) throw new StepError("image_unavailable", true); // the batch is gone: take nothing
   if (context.bytes && !context.bytes.take(bytes.length)) throw new BatchDeferred();
   return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: toBase64(bytes) } };
 }
@@ -502,9 +549,19 @@ async function downloadImage(
 async function photoBlocks(
   stems: string[], claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch, context: ImageContext,
 ): Promise<ContentBlock[]> {
-  const images = await Promise.all(stems.map((stem) =>
-    imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), stem, config.imageSource, fetcher, context)
-  ));
+  // One controller per batch: the first failed image aborts the sibling downloads (their bytes are
+  // never taken after the batch released them and their limiter slots free at once).
+  const controller = new AbortController();
+  const scoped: ImageContext = { ...context, signal: controller.signal };
+  let images: ContentBlock[];
+  try {
+    images = await Promise.all(stems.map((stem) =>
+      imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), stem, config.imageSource, fetcher, scoped)
+    ));
+  } catch (error) {
+    controller.abort();
+    throw error;
+  }
   return stems.flatMap((stem, i) => [images[i], { type: "text", text: `[Foto: ${stem}.jpg]` }]);
 }
 
@@ -725,6 +782,11 @@ export function assignAddRatings(photos: PhotoTags[]): Map<string, "principal" |
   return ratings;
 }
 
+// Model of the batch calls as reported: what the provider answered, or the main model after a fallback.
+function reportedBatchModel(state: AnalysisState, config: RunConfig): string {
+  return state.batchModel ?? (state.batchModelFallback ? config.model : config.batchModel);
+}
+
 export function buildAddResult(
   state: AnalysisState, files: string[], claim: AnalysisClaim, config: RunConfig,
 ): AddAnalysisResult {
@@ -733,7 +795,7 @@ export function buildAddResult(
   const ratings = assignAddRatings(state.photos);
   return {
     mode: "add",
-    batchModel: state.batchModel ?? config.batchModel,
+    batchModel: reportedBatchModel(state, config),
     foto_tags: files.map((stem) => {
       const photo = byName.get(`${stem}.jpg`);
       if (!photo) throw new StepError("internal_error", false);
@@ -763,7 +825,7 @@ export function buildResult(state: AnalysisState, files: string[], claim: Analys
     tags: state.tags,
     heroica,
     model: state.model ?? config.model,
-    batchModel: state.batchModel ?? config.batchModel,
+    batchModel: reportedBatchModel(state, config),
     foto_tags: files.map((stem) => {
       const photo = byName.get(`${stem}.jpg`);
       if (!photo) throw new StepError("internal_error", false);
@@ -793,11 +855,24 @@ function phaseOf(step: Step): string {
   return step.kind === "batch" ? "photos" : step.kind === "tags" ? "tags" : step.kind === "editorial" ? "description" : "saving";
 }
 
-interface BatchOutput { index: number; photos: PhotoTags[]; tags: string[]; model: string }
+interface BatchOutput { index: number; photos: PhotoTags[]; tags: string[]; model: string; viaMain: boolean }
 
-// One batch: its images (shared download bounds), one provider call on the batch model, parsing.
+// Batch-model fallback shared by the batches of one step: set the first time the provider rejects the
+// request for the batch model, so batches that have not called the provider yet go straight to the main model.
+interface BatchModelState { fallback: boolean }
+
+// The provider refused the request parameters (400/404/422: output_config.effort, json_schema, unknown
+// model). 401/403 (auth), 413, 429/5xx and image errors are NOT parameter rejections: no fallback.
+const FALLBACK_STATUSES = new Set([400, 404, 422]);
+function isParameterRejection(error: unknown): error is ProviderHttpError {
+  return error instanceof ProviderHttpError && FALLBACK_STATUSES.has(error.status);
+}
+
+// One batch: its images (shared download bounds), one provider call on the batch model, parsing. A
+// parameter rejection for the batch model is retried once, at once, with the main model.
 async function runBatch(
   claim: AnalysisClaim, index: number, config: RunConfig, fetcher: typeof fetch, context: ImageContext,
+  models: BatchModelState,
 ): Promise<BatchOutput> {
   try {
     const stems = batchStems(claim.files, claim.batchSize, index);
@@ -805,12 +880,30 @@ async function runBatch(
       ...await photoBlocks(stems, claim, config, fetcher, context),
       { type: "text", text: `Lote ${index + 1} de ${batchesTotal(claim.files.length, claim.batchSize)}: ${stems.length} fotografías.` },
     ];
-    const response = await sendVision(
-      { model: config.batchModel, system: BATCH_PROMPT, content, schema: BATCH_SCHEMA, maxTokens: MAX_OUTPUT_TOKENS },
+    const send = (model: string) => sendVision(
+      { model, system: BATCH_PROMPT, content, schema: BATCH_SCHEMA, maxTokens: MAX_OUTPUT_TOKENS },
       config.apiKey, VISION_TIMEOUT_MS, fetcher,
     );
+    let viaMain = models.fallback || config.batchModel === config.model;
+    let response;
+    try {
+      response = await send(viaMain ? config.model : config.batchModel);
+    } catch (error) {
+      if (viaMain || !isParameterRejection(error)) throw error;
+      models.fallback = true;
+      viaMain = true;
+      // Operator log only: status and error type, never the key or the provider message.
+      console.warn(JSON.stringify({
+        event: "project_photo_analysis_batch_model_fallback", jobId: claim.jobId, batch: index,
+        batchModel: config.batchModel, fallbackModel: config.model, httpStatus: error.status, reason: error.reason,
+      }));
+      response = await send(config.model);
+    }
     const parsed = parseBatch(response.text, stems);
-    return { index, photos: parsed.photos, tags: parsed.tags.map(normalizeTag).filter((tag): tag is string => tag !== null), model: response.model };
+    return {
+      index, photos: parsed.photos, viaMain, model: response.model,
+      tags: parsed.tags.map(normalizeTag).filter((tag): tag is string => tag !== null),
+    };
   } finally {
     context.bytes?.release(); // the request has been sent (or the batch is abandoned)
   }
@@ -830,17 +923,22 @@ interface BatchesOutcome { state: AnalysisState; retryDelaySeconds?: number; fai
 // Runs the given batches concurrently (their provider calls overlap; images are downloaded through
 // one bounded pool) and merges the successful ones in batch order into one checkpoint.
 //  - every batch ok: all merged;
-//  - some failed: the successful batches are kept (the failed ones stay pending and run again in
-//    the next step); the step only fails when NO batch succeeded, with the representative error, so
-//    the SQL attempt counting, backoff, retry-after and permanent-failure rules are the T9 ones;
+//  - NO batch succeeded: the step fails with the representative error (permanent first, else the longest
+//    retry-after): same lease, SQL attempt counting, backoff and permanent-failure rules as before;
+//  - some failed, only retryable errors: the successes are kept, the failed batches stay pending and run
+//    again in the next step after `retryDelaySeconds` (retry-after raised backoff, capped);
+//  - some failed, at least one permanent: the successes are kept AND the state carries `permanentFailure`;
+//    the worker checkpoints it (the checkpoint RPC releases the lease, so the same lease cannot be used for
+//    a fail afterwards) and the next claim of this job fails it at once, without calling the provider;
 //  - a batch that did not fit the step's memory budget is deferred, not failed.
-async function runBatches(
+export async function runBatches(
   claim: AnalysisClaim, state: AnalysisState, indices: number[], config: RunConfig, fetcher: typeof fetch,
+  shared: StepBytes = new StepBytes(MAX_STEP_IMAGE_BYTES),
 ): Promise<BatchesOutcome> {
-  const shared = new StepBytes(MAX_STEP_IMAGE_BYTES);
   const images = newImageContext();
+  const models: BatchModelState = { fallback: state.batchModelFallback === true };
   const settled = await Promise.allSettled(indices.map((index, position) =>
-    runBatch(claim, index, config, fetcher, newImageContext(new BatchBytes(shared, position === 0), images))
+    runBatch(claim, index, config, fetcher, newImageContext(new BatchBytes(shared, position === 0), images), models)
   ));
   const succeeded: BatchOutput[] = [];
   const failures: Array<{ index: number; error: StepError }> = [];
@@ -855,20 +953,33 @@ async function runBatches(
   const analysed = new Set(succeeded.flatMap((batch) => batch.photos.map((photo) => photo.filename)));
   // Replaying a batch (lease takeover) replaces its photos instead of duplicating them.
   const photos = [...state.photos.filter((photo) => !analysed.has(photo.filename)), ...succeeded.flatMap((batch) => batch.photos)];
+  // After a fallback the reported batch model is the main model (what the later batches use).
+  const batchModel = models.fallback
+    ? succeeded.filter((batch) => batch.viaMain).at(-1)?.model ?? config.model
+    : succeeded[succeeded.length - 1].model;
   const merged: AnalysisState = {
     ...state,
     photos,
     tagCandidates: [...state.tagCandidates, ...succeeded.flatMap((batch) => batch.tags)],
-    batchModel: succeeded[succeeded.length - 1].model,
+    batchModel,
+    ...(models.fallback ? { batchModelFallback: true } : {}),
   };
+  delete merged.permanentFailure; // a marker of another job (resume) is stale
   merged.nextBatch = contiguousBatches(completedBatches(merged, claim.files, claim.batchSize));
   if (failures.length === 0) return { state: merged };
   const retryable = failures.every((failure) => failure.error.retry);
   const retryAfter = Math.max(0, ...failures.map((failure) => failure.error.diagnostic?.retryAfterSeconds ?? 0));
+  if (!retryable) {
+    const error = representativeFailure(failures);
+    merged.permanentFailure = {
+      jobId: claim.jobId, code: error.code,
+      ...(error.userMessage ? { userMessage: error.userMessage } : {}),
+      ...(error.diagnostic ? { diagnostic: error.diagnostic } : {}),
+    };
+  }
   return {
     state: merged,
-    // Retryable failures wait like a first attempt would (15 s, raised to retry-after, max 60 s);
-    // a permanent one is reproduced by the next step and fails the job at once.
+    // Retryable-only failures wait like a first attempt would (15 s, raised to retry-after, max 60 s).
     ...(retryable ? { retryDelaySeconds: retryDelaySeconds(1, retryAfter || undefined) } : {}),
     failedBatches: failures.map(({ index, error }) => ({
       index, code: error.code, retry: error.retry,
@@ -1000,6 +1111,12 @@ async function runEditorial(
 // Throws StepError/ProviderError for the worker to map.
 export async function runStep(claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch = fetch): Promise<StepResult> {
   const state = readState(claim.state);
+  // A previous step of this job kept its successful batches and recorded a permanent batch failure:
+  // fail with that error now (no provider call); the worker's fail path keeps batch_state for the resume.
+  if (state.permanentFailure && state.permanentFailure.jobId === claim.jobId) {
+    const { code, userMessage, diagnostic } = state.permanentFailure;
+    throw new StepError(code, false, { userMessage, diagnostic });
+  }
   const mode: AnalysisMode = claim.mode === "add" ? "add" : "create";
   const parallel = config.parallelBatches;
   const step = nextStep(state, claim.files, claim.batchSize, mode, parallel);

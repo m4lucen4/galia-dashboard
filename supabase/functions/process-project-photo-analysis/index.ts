@@ -56,11 +56,14 @@ export function createHandler(
           const saved = await store.checkpoint(claim, step.state as unknown as Record<string, unknown>, step.progress);
           if (!saved) return { kind: "fenced" };
           if (step.failedBatches?.length) {
-            // Parallel step with partial failure: the completed batches are saved, the failed ones run
-            // again in a later step (a retryable failure waits for the provider's backoff first).
+            // Parallel step with partial failure: the completed batches are saved. Retryable failures only:
+            // the failed ones run again in a later step after the provider's backoff. A permanent failure
+            // is in the saved state (`permanentFailure`): checkpoint() released the lease, so the job is
+            // failed by the very next claim (continue, no delay), which throws it before any provider call.
             console.error(JSON.stringify({
               event: "project_photo_analysis_partial_batches", jobId: claim.jobId, attempt: claim.attempt,
               failedBatches: step.failedBatches, retryDelaySeconds: step.retryDelaySeconds,
+              failsJob: step.state.permanentFailure?.jobId === claim.jobId,
             }));
           }
           return step.retryDelaySeconds ? { kind: "retry", delayMs: step.retryDelaySeconds * 1000 } : { kind: "continue" };
