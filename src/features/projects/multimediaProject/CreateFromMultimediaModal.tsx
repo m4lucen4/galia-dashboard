@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -61,6 +61,7 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
   const isAdmin = user.role === "admin";
   const [selectedOwnerUid, setSelectedOwnerUid] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const owner = isAdmin
     ? (users.find((entry) => entry.uid === selectedOwnerUid) ?? null)
@@ -166,7 +167,35 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                     <p className="mt-2 text-sm text-[#010000]/65">
                       {t("projects.multimedia.dropHint")}
                     </p>
-                    <p className="mt-2 font-mono text-xs text-[#010000]/80">
+                    <div className="mt-4 flex flex-col items-center gap-2">
+                      <span className="text-xs text-[#010000]/55">
+                        {t("projects.multimedia.or")}
+                      </span>
+                      {/* Visible picker for phones and for people who do not drag.
+                          Plain multi-file input: no webkitdirectory (not on mobile). */}
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        tabIndex={-1}
+                        onChange={(event) => {
+                          project.handleFilesSelected(event.target.files);
+                          // Lets the same selection be chosen again after an error.
+                          event.target.value = "";
+                        }}
+                      />
+                      <PillButton
+                        type="button"
+                        variant="outline"
+                        disabled={!dropEnabled}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        {t("projects.multimedia.pickImages")}
+                      </PillButton>
+                    </div>
+                    <p className="mt-4 font-mono text-xs text-[#010000]/80">
                       {t("projects.multimedia.limits", { max: MAX_FOLDER_IMAGES })}
                     </p>
                     <p className="mt-2 text-xs text-[#010000]/55">
@@ -204,8 +233,16 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
               {hasDraft && (
                 <div className="space-y-4">
                   <p className="text-sm">
-                    <span className="text-[#010000]/65">{t("projects.multimedia.folder")}: </span>
-                    <span className="font-mono font-medium">{project.folderName}</span>
+                    {project.isLoose ? (
+                      <span className="font-medium">
+                        {t("projects.multimedia.looseImages", { count: items.length })}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-[#010000]/65">{t("projects.multimedia.folder")}: </span>
+                        <span className="font-mono font-medium">{project.folderName}</span>
+                      </>
+                    )}
                   </p>
 
                   {phase === "working" && (

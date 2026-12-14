@@ -22,13 +22,41 @@ export const releaseCanvas = (canvas: HTMLCanvasElement) => {
   canvas.height = 0;
 };
 
-/** Draws a bitmap on a canvas with a white background (JPEG has no alpha). */
-export function bitmapToCanvas(bitmap: ImageBitmap): HTMLCanvasElement {
-  const canvas = createCanvas(bitmap.width, bitmap.height);
+/** Dimensions that keep the aspect ratio and fit `maxPixels`; unchanged when already small enough. */
+export function fitToPixelArea(
+  width: number,
+  height: number,
+  maxPixels: number,
+): { width: number; height: number } {
+  if (width * height <= maxPixels) return { width, height };
+  const scale = Math.sqrt(maxPixels / (width * height));
+  return {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+  };
+}
+
+/**
+ * Draws a bitmap on a canvas with a white background (JPEG has no alpha). When
+ * the bitmap has more than `maxPixels` the canvas is scaled down to fit that
+ * area instead of being created at full size (browser canvas limits, S16).
+ */
+export function bitmapToCanvas(
+  bitmap: ImageBitmap,
+  maxPixels: number = Number.POSITIVE_INFINITY,
+): HTMLCanvasElement {
+  const { width, height } = fitToPixelArea(bitmap.width, bitmap.height, maxPixels);
+  const canvas = createCanvas(width, height);
   const ctx = get2d(canvas);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0);
+  if (width !== bitmap.width || height !== bitmap.height) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, width, height);
+  } else {
+    ctx.drawImage(bitmap, 0, 0);
+  }
   return canvas;
 }
 

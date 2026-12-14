@@ -11,6 +11,7 @@ import {
   buildFileStem,
   processPhoto,
   readDirectoryEntry,
+  looseFilesToFolderFiles,
   readPhotoMetadata,
   selectFolderImages,
   type FolderFile,
@@ -62,8 +63,16 @@ interface UseMultimediaProjectProps {
 interface DraftContext {
   projectId: string;
   ownerUid: string;
+  /** Folder name; '' for loose images (the AI suggests it, S16). */
   title: string;
+  /** Loose images: ask the analysis for a title suggestion. */
+  suggestTitle: boolean;
 }
+
+/** What the user handed over: a dropped folder or loose images (dropped or picked). */
+type Source =
+  | { kind: "folder"; directory: FileSystemDirectoryEntry }
+  | { kind: "files"; files: File[] };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -83,6 +92,8 @@ export const useMultimediaProject = ({
   const [phase, setPhase] = useState<MultimediaPhase>("select");
   const [dropError, setDropError] = useState<string | null>(null);
   const [folderName, setFolderName] = useState("");
+  // True when the images came loose (no folder): there is no folder name to show.
+  const [isLoose, setIsLoose] = useState(false);
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [progress, setProgress] = useState<AnalysisProgress | null>(null);
@@ -205,7 +216,12 @@ export const useMultimediaProject = ({
 
       let jobId: string;
       try {
-        jobId = await startProjectPhotoAnalysis(draft.projectId, stems);
+        jobId = await startProjectPhotoAnalysis(
+          draft.projectId,
+          stems,
+          undefined,
+          { suggestTitle: draft.suggestTitle },
+        );
       } catch (error) {
         if (!cancelled()) {
           fail(
@@ -260,7 +276,7 @@ export const useMultimediaProject = ({
 
   const processFolder = async (
     files: FolderFile[],
-    name: string,
+    name: string | null,
     target: UserDataProps,
   ) => {
     processingRef.current = true;
@@ -274,18 +290,23 @@ export const useMultimediaProject = ({
     }
   };
 
+  /** `name` is the dropped folder's name, or null for loose images (S16). */
   const runProcessFolder = async (
     files: FolderFile[],
-    name: string,
+    name: string | null,
     target: UserDataProps,
   ) => {
+    // projects.title is NOT NULL without a check: '' is a valid placeholder until
+    // the AI suggestion (or the user) provides the title.
+    const title = name ?? "";
     setPhase("working");
-    setFolderName(name);
+    setFolderName(title);
+    setIsLoose(name === null);
     setItems(files.map(({ relativePath }) => ({ path: relativePath, status: "pending" })));
 
     // The draft goes first: its id names the Storage folder and the files (S4).
     const created = await dispatch(
-      addMultimediaDraft({ title: name, ownerUid: target.uid }),
+      addMultimediaDraft({ title, ownerUid: target.uid }),
     );
     if (!addMultimediaDraft.fulfilled.match(created)) {
       if (unmountedRef.current) return;
@@ -296,7 +317,12 @@ export const useMultimediaProject = ({
     }
 
     const { projectId } = created.payload;
-    draftRef.current = { projectId, ownerUid: target.uid, title: name };
+    draftRef.current = {
+      projectId,
+      ownerUid: target.uid,
+      title,
+      suggestTitle: name === null,
+    };
     metadataRef.current = {};
     stemsRef.current = [];
     if (unmountedRef.current) return;
@@ -340,30 +366,15 @@ export const useMultimediaProject = ({
     }
   };
 
-  const handleDrop = (event: React.DragEvent) => {
-    event.preventDefault();
-    setDropError(null);
+  /** Common entry of a drop or a picker selection: guards, reads and processes the source. */
+  const beginSelection = (source: Source) => {
     if (!owner || phase !== "select" || dropInFlightRef.current) return;
-
-    const entries = Array.from(event.dataTransfer.items);
-    if (entries.length !== 1) {
-      setDropError(t("projects.multimedia.errors.oneFolder"));
-      return;
-    }
-    // Must be read synchronously, before any await.
-    const entry = entries[0].webkitGetAsEntry();
-    if (!entry?.isDirectory) {
-      setDropError(t("projects.multimedia.errors.notFolder"));
-      return;
-    }
-
-    const directory = entry as FileSystemDirectoryEntry;
     // Set synchronously, before the first await, and released on every exit path.
     dropInFlightRef.current = true;
     setIsReading(true);
     void (async () => {
       try {
-        await readAndProcess(directory, owner);
+        await readAndProcess(source, owner);
       } finally {
         dropInFlightRef.current = false;
         if (!unmountedRef.current) setIsReading(false);
@@ -371,18 +382,66 @@ export const useMultimediaProject = ({
     })();
   };
 
-  const readAndProcess = async (
-    directory: FileSystemDirectoryEntry,
-    target: UserDataProps,
-  ) => {
-    let files: FolderFile[];
-    try {
-      files = await readDirectoryEntry(directory);
-    } catch {
-      if (!unmountedRef.current) {
-        setDropError(t("projects.multimedia.errors.readFolder"));
-      }
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    setDropError(null);
+    if (!owner || phase !== "select" || dropInFlightRef.current) return;
+
+    // Everything below must be read synchronously, before any await.
+    const entries = Array.from(event.dataTransfer.items).filter(
+      (item) => item.kind === "file",
+    );
+    if (entries.length === 0) {
+      setDropError(t("projects.multimedia.errors.notFolder"));
       return;
+    }
+    const resolved = entries.map((item) => ({
+      entry: item.webkitGetAsEntry(),
+      file: item.getAsFile(),
+    }));
+    const directories = resolved.filter(({ entry }) => entry?.isDirectory);
+
+    if (directories.length > 0) {
+      if (resolved.length !== 1) {
+        setDropError(t("projects.multimedia.errors.oneFolder"));
+        return;
+      }
+      beginSelection({
+        kind: "folder",
+        directory: directories[0].entry as FileSystemDirectoryEntry,
+      });
+      return;
+    }
+
+    const files = resolved.flatMap(({ file }) => (file ? [file] : []));
+    if (files.length === 0) {
+      setDropError(t("projects.multimedia.errors.notFolder"));
+      return;
+    }
+    beginSelection({ kind: "files", files });
+  };
+
+  /** Images chosen with the file picker (works on mobile, where there are no folders). */
+  const handleFilesSelected = (fileList: FileList | File[] | null) => {
+    setDropError(null);
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
+    beginSelection({ kind: "files", files });
+  };
+
+  const readAndProcess = async (source: Source, target: UserDataProps) => {
+    let files: FolderFile[];
+    if (source.kind === "folder") {
+      try {
+        files = await readDirectoryEntry(source.directory);
+      } catch {
+        if (!unmountedRef.current) {
+          setDropError(t("projects.multimedia.errors.readFolder"));
+        }
+        return;
+      }
+    } else {
+      files = looseFilesToFolderFiles(source.files);
     }
     if (unmountedRef.current) return;
 
@@ -399,7 +458,11 @@ export const useMultimediaProject = ({
       );
       return;
     }
-    await processFolder(selection.images, directory.name, target);
+    await processFolder(
+      selection.images,
+      source.kind === "folder" ? source.directory.name : null,
+      target,
+    );
   };
 
   const continueWithSuccessful = () => {
@@ -452,6 +515,7 @@ export const useMultimediaProject = ({
     isReading,
     dropError,
     folderName,
+    isLoose,
     items,
     skipped,
     progress,
@@ -461,6 +525,7 @@ export const useMultimediaProject = ({
     succeededCount: items.filter((item) => item.status === "done").length,
     failedItems: items.filter((item) => item.status === "error"),
     handleDrop,
+    handleFilesSelected,
     continueWithSuccessful,
     retryAnalysis,
     continueWithoutAi,

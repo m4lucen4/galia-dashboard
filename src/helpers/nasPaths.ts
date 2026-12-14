@@ -27,8 +27,11 @@ export const getProjectNasBaseFolder = (
   project: ProjectDataProps,
   currentUser: UserDataProps | null,
 ): string | null => {
-  // S13: a Storage project (created from multimedia) never touches the NAS.
-  if (project.photo_storage === "storage") return null;
+  // S13/S15: only legacy projects (`photo_storage` null/undefined or 'nas') have a
+  // NAS folder. 'storage' (multimedia) and 'none' (from scratch) never touch it.
+  if (project.photo_storage != null && project.photo_storage !== "nas") {
+    return null;
+  }
 
   if (currentUser?.role === "photographer" && currentUser.folder_nas) {
     return getProjectNasBaseFolderForUser(project.id, currentUser);

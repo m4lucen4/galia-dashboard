@@ -23,6 +23,8 @@ export interface AnalysisFotoTag {
 }
 
 export interface AnalysisResult {
+  /** Only with `suggestTitle` (S16); absent when the AI title was invalid. */
+  titulo?: string;
   descripcion: string;
   tags: string[];
   heroica: string;
@@ -71,11 +73,16 @@ export async function startProjectPhotoAnalysis(
   projectId: string,
   fileStems: string[],
   mode?: "add",
+  options: { suggestTitle?: boolean } = {},
 ): Promise<string> {
   // `mode: "add"` (S14) analyses only the new photos of an existing project.
+  // `suggestTitle` (S16) is create-mode only: the result may carry `titulo`.
+  const body: Record<string, unknown> = { projectId, fileStems };
+  if (mode) body.mode = mode;
+  if (options.suggestTitle && !mode) body.suggestTitle = true;
   const { data, error } = await supabase.functions.invoke(
     "analyze-project-photos",
-    { body: mode ? { projectId, fileStems, mode } : { projectId, fileStems } },
+    { body },
   );
 
   if (error) {
@@ -128,6 +135,7 @@ export function selectProjectImages(result: AnalysisResult): ProjectImageData[] 
 export interface DraftPrefillInput {
   projectId: string;
   ownerUid: string;
+  /** Folder name, or '' for loose images (the AI title in `result.titulo` is used then). */
   title: string;
   year?: string;
   web?: string;
@@ -143,10 +151,13 @@ export function buildDraftPrefill({
   web,
   result,
 }: DraftPrefillInput): ProjectDataProps {
+  // A dropped folder keeps its name (no suggestion is requested for it). With
+  // loose images the title is the AI suggestion, or '' so the user must type one.
+  const suggested = result?.titulo?.trim().slice(0, 80) ?? "";
   return {
     id: projectId,
     user: ownerUid,
-    title,
+    title: title || suggested,
     state: "draft",
     photo_storage: "storage",
     description: result?.descripcion ?? "",

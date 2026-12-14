@@ -5,6 +5,7 @@ import { removeStorageProjectPhoto } from "@/redux/actions/ProjectPhotoActions";
 import {
   MAX_FOLDER_IMAGES,
   buildFileStem,
+  looseFilesToFolderFiles,
   processPhoto,
   readDirectoryEntry,
   selectFolderImages,
@@ -361,6 +362,7 @@ export const useStoragePhotos = ({
     void (async () => {
       try {
         const files: FolderFile[] = [];
+        const looseFiles: File[] = [];
         for (const entry of entries) {
           if (entry.isDirectory) {
             files.push(...(await readDirectoryEntry(entry as FileSystemDirectoryEntry)));
@@ -368,9 +370,10 @@ export const useStoragePhotos = ({
             const file = await new Promise<File>((resolve, reject) =>
               (entry as FileSystemFileEntry).file(resolve, reject),
             );
-            files.push({ file, relativePath: file.name });
+            looseFiles.push(file);
           }
         }
+        files.push(...looseFilesToFolderFiles(looseFiles));
         inFlightRef.current = false;
         await addFiles(files);
       } catch {
@@ -383,11 +386,8 @@ export const useStoragePhotos = ({
 
   const handlePickFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList).map((file) => ({
-      file,
-      relativePath: file.name,
-    }));
-    void addFiles(files);
+    // Same unique-path rule as the creation modal (repeated names get a suffix).
+    void addFiles(looseFilesToFolderFiles(Array.from(fileList)));
   };
 
   const retryAnalysis = () => {

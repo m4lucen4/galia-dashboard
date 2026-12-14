@@ -1,4 +1,5 @@
 import { useState, useLayoutEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ProjectDataProps,
   ProjectImageData,
@@ -72,6 +73,10 @@ export const useProjectsForm = ({
       initialData?.projectCollaborators,
     ),
   }));
+  const { t } = useTranslation();
+  // Shown under the title when a submit is attempted with a blank title (a draft
+  // from loose images starts without one, S16).
+  const [titleError, setTitleError] = useState<string | undefined>();
   const [allImages, setAllImages] = useState<ImageItem[]>([]);
   // URLs of Storage photos removed from the project (S14). The removal is already
   // persisted, so a re-sync from a stale `initialData` must not bring them back.
@@ -124,6 +129,7 @@ export const useProjectsForm = ({
       const { checked } = e.target as HTMLInputElement;
       setFormData((prev) => ({ ...prev, [name]: checked }));
     } else {
+      if (name === "title") setTitleError(undefined);
       setFormData((prev) => ({ ...prev, [name]: value }));
     }
   };
@@ -218,12 +224,21 @@ export const useProjectsForm = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    // `required` on the input already blocks '', this also covers whitespace only.
+    if (!formData.title?.trim()) {
+      setTitleError(t("projects.titleRequired"));
+      const field = (e.currentTarget as HTMLFormElement).elements.namedItem("title");
+      if (field instanceof HTMLElement) field.focus();
+      return;
+    }
+
     const normalizedWeblink = formData.weblink
       ? normalizeUrl(formData.weblink)
       : "";
 
     const updatedFormData = {
       ...omitGenerationSettings(formData),
+      title: formData.title.trim(),
       weblink: normalizedWeblink,
       image_data: [...(formData.image_data || [])],
     };
@@ -238,6 +253,7 @@ export const useProjectsForm = ({
     setFormData,
     allImages,
     totalImagesCount,
+    titleError,
     handleChange,
     handleSubmit,
     handleGallerySelect,

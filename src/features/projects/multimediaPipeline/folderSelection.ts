@@ -37,7 +37,28 @@ const naturalCompare = new Intl.Collator("es", {
 }).compare;
 
 /**
- * Splits a dropped folder into the images the pipeline will process and the
+ * Wraps loose files (dropped images or a file-picker selection, S16) as folder
+ * entries so they go through the same `selectFolderImages` validation. A loose
+ * file has no folder, so its path is its name; repeated names (common on mobile,
+ * where several photos can be called `image.jpg`) get a ` (2)`, ` (3)` suffix so
+ * every entry keeps a unique path.
+ */
+export function looseFilesToFolderFiles(files: File[]): FolderFile[] {
+  const seen = new Map<string, number>();
+  return files.map((file) => {
+    const key = file.name.toLowerCase();
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    if (count === 1) return { file, relativePath: file.name };
+    const dot = file.name.lastIndexOf(".");
+    const stem = dot === -1 ? file.name : file.name.slice(0, dot);
+    const ext = dot === -1 ? "" : file.name.slice(dot);
+    return { file, relativePath: `${stem} (${count})${ext}` };
+  });
+}
+
+/**
+ * Splits a dropped folder (or loose files) into the images the pipeline will process and the
  * files it skips, and enforces the per-folder limit (S6) before any work.
  * Images keep a stable natural order so their NNN numbering is predictable.
  */

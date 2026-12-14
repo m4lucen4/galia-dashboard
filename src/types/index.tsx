@@ -100,8 +100,11 @@ export type ProjectDataProps = {
   showMap?: boolean;
   projectCollaborators?: ProjectCollaboratorsProps[];
   nas_folder?: string;
-  /** Where the project photos live: legacy NAS or Supabase Storage (multimedia pipeline). */
-  photo_storage?: "nas" | "storage" | null;
+  /**
+   * Where the project photos live: `null`/`'nas'` legacy NAS, `'storage'` Supabase
+   * Storage (multimedia pipeline), `'none'` created from scratch (publication images only).
+   */
+  photo_storage?: "nas" | "storage" | "none" | null;
   translation_settings?: {
     original_language: SiteLanguage;
     translations: { language: SiteLanguage }[];

@@ -61,6 +61,7 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
     setFormData,
     allImages,
     totalImagesCount,
+    titleError,
     handleChange,
     handleSubmit,
     handleGallerySelect,
@@ -101,6 +102,7 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
                 type="text"
                 value={formData.title}
                 onChange={handleChange}
+                error={titleError}
                 required
               />
             </div>

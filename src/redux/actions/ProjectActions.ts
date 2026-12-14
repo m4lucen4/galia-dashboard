@@ -37,7 +37,7 @@ export type CreateProjectProps = Omit<
 
 export const addProject = createAsyncThunk(
   "projects/addProject",
-  async (projectData: CreateProjectProps, { rejectWithValue, getState }) => {
+  async (projectData: CreateProjectProps, { rejectWithValue }) => {
     try {
       const { data: newProject, error } = await supabase
         .from("projects")
@@ -55,6 +55,9 @@ export const addProject = createAsyncThunk(
           showMap: projectData.showMap,
           projectCollaborators: projectData.projectCollaborators,
           nas_folder: projectData.nas_folder ?? null,
+          // S15: "from scratch" is the same for every role and never touches the
+          // NAS: the project only manages publication images (no photo manager).
+          photo_storage: "none",
         })
         .select()
         .single();
@@ -120,41 +123,6 @@ export const addProject = createAsyncThunk(
         }
       }
 
-      // Create Synology folder for photographer users (non-blocking)
-      // Skip when project comes from the multimedia pipeline — folder already
-      // exists in the NAS and will be renamed after this action resolves.
-      const currentUser = (getState() as RootState).auth.user;
-      if (
-        !projectData.nas_folder &&
-        currentUser?.role === "photographer" &&
-        currentUser.folder_nas &&
-        newProject.id
-      ) {
-        const initials = getInitials(
-          currentUser.first_name,
-          currentUser.last_name,
-        );
-        const folderName = currentUser.odoo_id
-          ? `${newProject.id}-${currentUser.odoo_id}-${initials}`
-          : `${newProject.id}-${initials}`;
-        const synologyFunctionUrl = import.meta.env
-          .VITE_SUPABASE_FUNCTION_SYNOLOGY_CREATE_FOLDER;
-
-        fetch(synologyFunctionUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({
-            folderName,
-            emailPrefix: currentUser.folder_nas,
-          }),
-        }).catch((err) => {
-          console.error("Error creating Synology folder:", err);
-        });
-      }
-
       return {
         project: newProject,
         message: "Project created successfully",
@@ -173,8 +141,8 @@ export const addProject = createAsyncThunk(
 );
 
 // Draft created by "Crear desde multimedia" (spec S4): the project id is needed
-// before uploading, because Storage cannot rename folders. It never creates the
-// Synology folder that addProject creates for photographers.
+// before uploading, because Storage cannot rename folders. The title may be ''
+// (loose images, S16): the form requires one before the draft is saved.
 export const addMultimediaDraft = createAsyncThunk(
   "projects/addMultimediaDraft",
   async (
