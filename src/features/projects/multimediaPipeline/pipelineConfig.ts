@@ -22,7 +22,8 @@ export const PROCESSING = {
   sharpening: { amount: 0.25 },
   // Deviation from the Synology processor (S16): `alta` is not always full size.
   // iOS Safari limits a canvas to 16,777,216 px (4096x4096) and fails or returns
-  // nothing above it, so `alta` is scaled down to fit this area (see processImage).
+  // nothing above it. There (or after any canvas failure) `alta` is scaled down
+  // to fit this area; other browsers keep the full size (see processImage).
   maxAltaPixels: 16_777_216,
   // Smallest area the fallback retries reach before giving up with an error.
   minAltaPixels: 4_194_304,
