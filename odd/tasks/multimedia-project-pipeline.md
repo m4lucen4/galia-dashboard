@@ -1,7 +1,7 @@
 # Multimedia project pipeline (v1)
 
 Replace the Synology-based "create project from multimedia" flow with a browser-side image pipeline + Anthropic analysis, open to every role.
-Status: specification approved (L8); implementation in progress on branch `feat/multimedia-project-pipeline`.
+Status: v1 closed (L40). Branch `feat/multimedia-project-pipeline`; migrations applied and functions v4 deployed; the user pushes the branch and deploys the frontend.
 
 ## Specs
 
@@ -94,3 +94,4 @@ Verification: the repository has no test suite and AGENTS.md forbids creating te
 - **L37:** "cuando sea un proyecto creado con IA el módulo de fotografías del proyecto lo veo exagerado ya que si salen todas las fotos va a hacer el formulario enorme al igual que el botón de añadir fotos, pondría el botón al lado de "Seleccionar de la galería" (visible solo si es un proyecto con IA) y el tema de principales, heroicas, etc... hay que darle otra pensada ya que ocupa mucho espacio". Answers: presentation → "Resumen + modal (recomendada)"; rating → "Iconos pequeños".
 - **L38 (evidence):** T16 in 52aaaee. The worker could not draw the icon on the publication images (the shared `ImageDragList` was outside its surfaces); the parent added an optional `renderOverlay` prop (only caller: ProjectsForm). The worker ran a forbidden `git rm --cached`, which the parent reverted with `git reset` (no loss). ProjectsForm remounts per project (`key={projectId}`); review for regressions.
 - **L39 (evidence):** T16 verification PASS on all 5 items. With `enabled=false`, useStoragePhotos makes no requests, registers no guard and no beforeunload. The remount by projectId loses nothing unsaved in any flow; there is a cosmetic flash of an empty form during the closing animation when discarding a draft. The ★/● tooltip on publication images does not show (overlay `pointer-events-none`); it does in the modal. Native review review-405bb12b418781ba approved (readability advisories: duplicated retry buttons and status precedence not documented).
+- **L40:** "dejamos así la primera versión, guarda en engram todo esto y yo subo la rama y hago el despliegue". v1 closed. Open follow-ups (not blocking): set the Haiku fallback flag only after the main model succeeds (cost); tooltip on the publication icons; empty-form flash when closing a draft; duplicated retry buttons in the modal; orphan files in `publication-variants` (17/22) and `projects-images` (679 objects vs 361 referenced); a "Sin título" label for abandoned drafts; dead NAS remnants (NasFilesSection, VITE_SUPABASE_FUNCTION_SYNOLOGY_CREATE_FOLDER, "Carpeta NAS" text); `requiredAI`/`prompt` keys and fields. Pending verification by the user: browser end-to-end flow and the first real call to Haiku.
