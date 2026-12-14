@@ -7,7 +7,7 @@ Server-side Anthropic vision analysis of the `baja` images of a project created 
 | Migration | `supabase/migrations/20261214100000_project_photo_analysis.sql` |
 | Entry function | `supabase/functions/analyze-project-photos` |
 | Worker function | `supabase/functions/process-project-photo-analysis` |
-| Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
+| Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store,-errors}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
 
 Nothing is deployed or applied by this change.
 
@@ -26,15 +26,19 @@ Files live in the public `user-media` bucket at `{ownerUid}/proyectos/{projectId
 - `projectId`: positive integer (number or numeric string).
 - `fileStems`: 1–100 unique stems without extension, `[A-Za-z0-9_-]{1,120}`, in upload order.
 - Caller must be the project owner or an `admin` (`userData.role`); otherwise `403 forbidden`.
-- If the project already has a `queued`/`running` job for the same stems, that job is returned (`reused: true`); different stems → `409 conflict`.
+- Before anything is enqueued the entry checks the worker configuration (`ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret, https `SUPABASE_URL`); if something is missing/malformed it answers `503 analysis_not_ready` and **creates no job** (the missing variable name is logged, never returned).
+- If the project already has a `queued`/`running` job for the same stems, that job is returned (`reused: true`, not counted by the quota). Every accepted call, reused or new, re-wakes the worker, so calling the entry again recovers a lost wake.
+- Different stems while a job is active → `409 conflict`, **unless that job is stale** (no `updated_at` change for 4 min and its lease expired over 1 min ago): the stale job is failed with `lease_expired` and the new job is enqueued.
+- Quota: non-admin requesters get at most `PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT` (default 10) new jobs per rolling 24 h (counted by `requested_by`, enforced inside the start RPC); admins are exempt. Beyond it → `429 quota_exceeded`.
+- Resume: a new job for the same project with the **same stems and batch size** as a job that failed in the last 24 h (any code but `project_changed`) starts from that job's completed batches / tags (`resumedBatches` in the response, `progress.batchesDone` already set). Nothing is analysed twice.
 
 Response `200`:
 
 ```json
-{ "jobId": "uuid", "projectId": "123", "status": "queued", "total": 2, "updatedAt": "…", "reused": false }
+{ "jobId": "uuid", "projectId": "123", "status": "queued", "total": 2, "updatedAt": "…", "reused": false, "resumedBatches": 0 }
 ```
 
-Errors share the publication-generation body `{ code, message, retryable }`: `invalid_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `invalid_project` 422 (project without owner), `not_ready` 503 (missing env), `internal_error` 500. The existence of the images is not checked at start; a missing file fails the job with `image_unavailable`.
+Errors share the publication-generation body `{ code, message, retryable }` (Spanish `message`): `invalid_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `invalid_project` 422 (project without owner), `quota_exceeded` 429 (not retryable until the window frees), `not_ready` 503, `analysis_not_ready` 503 (retryable), `internal_error` 500. The existence of the images is not checked at start; a missing file fails the job with `image_unavailable`.
 
 Supabase JS: `supabase.functions.invoke("analyze-project-photos", { body: { projectId, fileStems } })`.
 
@@ -50,6 +54,8 @@ supabase.from("project_photo_analysis_jobs")
 
 Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job takes roughly 13 batch calls plus tags/description (a few minutes).
 
+**Stalled jobs.** `updated_at` changes on every claim, checkpoint and failure. A healthy step is under ~2 min and a retry backoff at most 60 s, so a `queued`/`running` job whose `updated_at` has not changed for **3 minutes** has lost its wake or its worker. The dashboard then shows an error ("Reintentar análisis") that calls the entry again (same stems → the same job is re-woken; see "Start the job"). The client constant is `ANALYSIS_STALL_TIMEOUT_MS` (`projectPhotoAnalysis.ts`).
+
 | `status` | Meaning |
 |---|---|
 | `queued` | Waiting for a worker |
@@ -59,7 +65,23 @@ Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job 
 
 `progress`: `{ "phase": "queued|photos|tags|description|saving|done", "total": 11, "processed": 8, "batchesTotal": 2, "batchesDone": 1 }`. `phase` is the step being processed or pending next.
 
-`error_code`: `provider_unavailable`, `provider_refusal`, `invalid_response`, `image_unavailable`, `description_failed`, `project_changed`, `lease_expired`, `internal_error`. Each step is retried up to 3 times (backoff) before the job fails. To retry a failed job call the entry again (a new job is created; rows already written are upserted, never duplicated).
+`error_code`:
+
+| Code | Cause | Retried? |
+|---|---|---|
+| `provider_unavailable` | network error, timeout, provider 429 / 5xx / 529 (honours `retry-after`, backoff `15 s × attempt`, raised to retry-after, capped at 60 s) | up to 3 attempts per step |
+| `provider_rejected` | provider 400 / 404 / 413 / 422 | no |
+| `provider_auth` | provider 401 / 403 (key or permission problem) | no |
+| `provider_refusal` | the model refused | no |
+| `invalid_response` | unusable provider output | up to 3 attempts |
+| `image_unavailable` | an image cannot be read (HTTP error, empty, not JPEG) | transient errors up to 3 attempts |
+| `image_too_large` | an image is over 5 MB; the `error` message names the file (`La imagen {stem}.jpg supera…`) | no |
+| `description_failed` | the editorial text never reached 250–400 words (3 tries, each with the previous word count as feedback) | see below |
+| `project_changed`, `lease_expired`, `internal_error` | project deleted/transferred; a step exhausted its worker takeovers or the job was stale; unexpected | `internal_error` up to 3 attempts |
+
+Client-visible `error` messages are fixed Spanish texts. The provider status, error type (`reason`) and a truncated provider message are written to the Edge Function logs (`console.error`, fields `httpStatus` and `reason`) and to the hidden `batch_state.diagnostic` of the failed job; the browser cannot read them (column grants). To retry a failed job call the entry again: a new job is created, **resuming from the completed batches** of the failed one when the stems are the same; rows already written are upserted, never duplicated.
+
+Description retries: when the text is outside 250–400 words the step checkpoints the word count and the previous text and the next attempt re-prompts with that correction (`correccion`, `descripcion_anterior`); after 3 tries the job fails with `description_failed`.
 
 ## Result shape (`job.result`)
 
@@ -93,13 +115,18 @@ The same transaction that sets `status = 'succeeded'` upserts one `project_photo
 
 ## How it works
 
-1. Entry validates JWT through Auth `/user`, then `project_photo_analysis_start` (service-only RPC) checks owner/admin, locks the project and inserts the job (`storage_base_path` from the owner uid). `waitUntil` wakes the worker.
-2. Worker (`X-Project-Photo-Worker-Secret`) claims one step with a 180 s lease and runs it, checkpoints, and re-wakes itself while work remains (≤ 3 steps per invocation, new claims only in the first 25 s):
-   - **photos**: batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags.
+1. Entry validates JWT through Auth `/user`, checks the worker configuration, then `project_photo_analysis_start` (service-only RPC) checks owner/admin, locks the project, applies stale replacement, quota and resume, and inserts the job (`storage_base_path` from the owner uid). `waitUntil` wakes the worker (also for reused jobs).
+2. Worker (`X-Project-Photo-Worker-Secret`) claims one step with a 180 s lease and runs it, checkpoints, and re-wakes itself while work remains (≤ 3 steps per invocation, new claims only in the first 20 s, see "Time budget"):
+   - **photos**: images are downloaded with a hard cap (see below); batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags.
    - **tags**: candidates are deduplicated (case/accent-insensitive); if 8–15 remain they are used as is, otherwise Claude consolidates them (text only). Final set capped at 15 and topped up to 8 from the candidates.
    - **description**: ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them.
    - **saving**: ratings assigned in code (heroica, then principales by score, rest apoyo) and `project_photo_analysis_complete` writes rows + result atomically.
-3. A crashed worker leaves an expired lease; the next claim retakes the step (max 3 takeovers per step, then `lease_expired`).
+3. Image download is capped at 5 MB per image: `Content-Length` is checked before reading and, when absent or wrong, the stream is aborted as soon as it passes the cap. An oversized image fails the job with `image_too_large` naming the file. Nothing larger than the cap is ever buffered.
+4. A crashed worker leaves an expired lease; the next claim retakes the step (max 3 takeovers per step, then `lease_expired`).
+
+## Time budget
+
+One worker invocation must finish inside the Edge wall clock (150 s). The slowest step is a vision step: image fetch (all images in parallel, `IMAGE_FETCH_TIMEOUT_MS` = 20 s, covers the body read) + one provider call (`VISION_TIMEOUT_MS` = 90 s). A **new claim only starts while elapsed time is below `NEW_CLAIM_BUDGET_MS` = 150 − 20 − 90 − 20 (RPC/base64 margin) = 20 s**; the first claim of an invocation always runs. The text-only tags step (45 s) fits inside the same bound. The lease (180 s) exceeds the worst step (110 s). These constants live in `_shared/project-photo-analysis.ts`; lowering a timeout or raising the budget requires keeping `budget + fetch + vision + margin ≤ 150 s`.
 
 Deviation from the Synology analyzer (fixes listed in S7): the rating is decided over the whole project instead of per batch (exactly one heroica), tags are capped, and a failed description fails the job.
 
@@ -112,10 +139,12 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 | `GENERATION_MODEL` | Shared with publication generation; default `claude-sonnet-5-5`; only `claude-*` accepted |
 | `PROJECT_PHOTO_ANALYSIS_WORKER_SECRET` | 64 hex chars; falls back to `PUBLICATION_GENERATION_WORKER_SECRET` when unset |
 | `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` | Optional, 1–12, default 8 |
+| `PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT` | Optional, integer 1–10000, default 10: analysis starts per user per rolling 24 h (admins exempt) |
 | `PROJECT_PHOTO_ANALYSIS_IMAGE_SOURCE` | Optional: `base64` (default, the worker downloads the public `baja` URL) or `url` (Anthropic fetches the public URL) |
 
 ## Deployment notes (not done here)
 
 - Apply the migration, then deploy both functions. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
-- Edge wall-clock: one step can take up to ~100 s of provider time; the plan's function timeout must be above that.
+- The entry refuses to enqueue (`503 analysis_not_ready`) unless `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret and an https `SUPABASE_URL` are set: provision them **before** exposing the feature.
+- Edge wall-clock: a step can take up to ~110 s (see "Time budget"); the plan's function timeout must be at least 150 s.

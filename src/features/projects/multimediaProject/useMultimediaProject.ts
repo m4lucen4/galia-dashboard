@@ -18,6 +18,8 @@ import {
 } from "../multimediaPipeline";
 import {
   ANALYSIS_POLL_INTERVAL_MS,
+  ANALYSIS_STALL_TIMEOUT_MS,
+  AnalysisStartError,
   buildDraftPrefill,
   fetchAnalysisJob,
   startProjectPhotoAnalysis,
@@ -85,6 +87,8 @@ export const useMultimediaProject = ({
   const [skipped, setSkipped] = useState<string[]>([]);
   const [progress, setProgress] = useState<AnalysisProgress | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  // False when starting again cannot help (e.g. the daily quota is used up).
+  const [canRetryAnalysis, setCanRetryAnalysis] = useState(true);
   const [discardError, setDiscardError] = useState<string | null>(null);
 
   const draftRef = useRef<DraftContext | null>(null);
@@ -147,9 +151,11 @@ export const useMultimediaProject = ({
       setPhase("analyzing");
       setProgress(null);
       setAnalysisError(null);
+      setCanRetryAnalysis(true);
 
-      const fail = (message: string) => {
+      const fail = (message: string, retryable = true) => {
         setAnalysisError(message);
+        setCanRetryAnalysis(retryable);
         setPhase("analysisFailed");
       };
 
@@ -158,18 +164,30 @@ export const useMultimediaProject = ({
         jobId = await startProjectPhotoAnalysis(draft.projectId, stems);
       } catch (error) {
         if (!cancelled()) {
-          fail(errorText(error, t("projects.multimedia.analysis.startError")));
+          fail(
+            errorText(error, t("projects.multimedia.analysis.startError")),
+            error instanceof AnalysisStartError ? error.retryable : true,
+          );
         }
         return;
       }
 
       let consecutiveFailures = 0;
+      // Liveness: the worker bumps updated_at on every step. No change for
+      // ANALYSIS_STALL_TIMEOUT_MS means a lost wake or a dead worker; the retry
+      // button calls the entry again, which re-wakes (or replaces) the job.
+      let lastUpdatedAt: string | null = null;
+      let lastChangeAt = Date.now();
       while (!cancelled()) {
         try {
           const job = await fetchAnalysisJob(jobId);
           if (cancelled()) return;
           consecutiveFailures = 0;
           setProgress(job.progress);
+          if (job.updated_at !== lastUpdatedAt) {
+            lastUpdatedAt = job.updated_at;
+            lastChangeAt = Date.now();
+          }
 
           if (job.status === "succeeded" && job.result) {
             finishWithPrefill(job.result);
@@ -177,6 +195,10 @@ export const useMultimediaProject = ({
           }
           if (job.status === "succeeded" || job.status === "failed") {
             fail(job.error ?? t("projects.multimedia.analysis.genericError"));
+            return;
+          }
+          if (Date.now() - lastChangeAt > ANALYSIS_STALL_TIMEOUT_MS) {
+            fail(t("projects.multimedia.analysis.stalled"));
             return;
           }
         } catch {
@@ -345,6 +367,7 @@ export const useMultimediaProject = ({
     skipped,
     progress,
     analysisError,
+    canRetryAnalysis,
     discardError,
     succeededCount: items.filter((item) => item.status === "done").length,
     failedItems: items.filter((item) => item.status === "error"),

@@ -1,11 +1,14 @@
 // Env reading, service-role RPC client and worker wake for project photo analysis.
 // Mirrors publication-generation-store.ts / -wake.ts; user identity still comes
 // from createStore(env).getUser (Auth /user), never from a decoded JWT.
-import { failures, GenerationError, type FailureCode } from "./publication-generation-errors.ts";
+import { GenerationError, type FailureCode } from "./publication-generation-errors.ts";
+import { AnalysisError, isAnalysisFailureCode } from "./project-photo-analysis-errors.ts";
 import { modelFromEnv, type Environment } from "./publication-generation-store.ts";
 
 export const WORKER_SECRET_HEADER = "X-Project-Photo-Worker-Secret";
 export const DEFAULT_BATCH_SIZE = 8;
+export const DEFAULT_DAILY_LIMIT = 10;
+export const MAX_DAILY_LIMIT = 10_000;
 export type ImageSource = "base64" | "url";
 
 export interface StartSummary {
@@ -15,6 +18,8 @@ export interface StartSummary {
   total: number;
   updatedAt: string;
   reused: boolean;
+  /** Batches carried over from an earlier failed job with the same files (0 when none). */
+  resumedBatches?: number;
 }
 
 export interface AnalysisClaim {
@@ -42,10 +47,36 @@ export function batchSizeFromEnv(env: Environment): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 12 ? parsed : DEFAULT_BATCH_SIZE;
 }
 
+// Starts per user per rolling 24 h; admins are exempt. Invalid values use the default.
+export function dailyLimitFromEnv(env: Environment): number {
+  const parsed = Number(env("PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT"));
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_DAILY_LIMIT ? parsed : DEFAULT_DAILY_LIMIT;
+}
+
 // A dedicated secret is preferred; the publication worker secret is the fallback
 // so the feature needs no extra secret provisioning to start working.
 export function workerSecretFromEnv(env: Environment): string | undefined {
   return env("PROJECT_PHOTO_ANALYSIS_WORKER_SECRET")?.trim() || env("PUBLICATION_GENERATION_WORKER_SECRET")?.trim();
+}
+
+// Everything the worker needs before a job may be created: without these a job would
+// stay queued forever (the wake is silent and the worker answers 503). Logs name the
+// missing variable, never its value; the client only sees `analysis_not_ready`.
+export function assertAnalysisReady(env: Environment): void {
+  const problems: string[] = [];
+  if (!env("ANTHROPIC_API_KEY")?.trim()) problems.push("ANTHROPIC_API_KEY missing");
+  if (!env("SUPABASE_SERVICE_ROLE_KEY")?.trim()) problems.push("SUPABASE_SERVICE_ROLE_KEY missing");
+  const secret = workerSecretFromEnv(env);
+  if (!secret) problems.push("worker secret missing (PROJECT_PHOTO_ANALYSIS_WORKER_SECRET)");
+  else if (!/^[0-9a-f]{64}$/iu.test(secret)) problems.push("worker secret is not 64 hex characters");
+  try {
+    const target = new URL("/functions/v1/process-project-photo-analysis", env("SUPABASE_URL") ?? "");
+    if (target.protocol !== "https:" || target.username || target.password) problems.push("SUPABASE_URL must be https");
+  } catch { problems.push("SUPABASE_URL missing or invalid"); }
+  if (problems.length > 0) {
+    console.error(JSON.stringify({ event: "project_photo_analysis_not_ready", problems }));
+    throw new AnalysisError("analysis_not_ready");
+  }
 }
 
 export function analysisConfig(env: Environment) {
@@ -77,7 +108,8 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
     if (!response.ok) {
       // Only exception names raised by our own SQL cross this boundary.
       const message = (data as { message?: unknown } | null)?.message;
-      if (typeof message === "string" && Object.hasOwn(failures, message)) {
+      if (typeof message === "string" && isAnalysisFailureCode(message)) {
+        if (message === "quota_exceeded" || message === "analysis_not_ready") throw new AnalysisError(message);
         throw new GenerationError(message as FailureCode);
       }
       throw new GenerationError("internal_error");
@@ -86,9 +118,10 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
   }
 
   return {
-    start(actor: string, projectId: string, files: string[], model: string, batchSize: number) {
+    start(actor: string, projectId: string, files: string[], model: string, batchSize: number, dailyLimit: number) {
       return rpc<StartSummary>("start", {
         p_actor: actor, p_project: projectId, p_files: files, p_model: model, p_batch_size: batchSize,
+        p_daily_limit: dailyLimit,
       });
     },
     claim() { return rpc<AnalysisClaim | null>("claim"); },
@@ -97,9 +130,13 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
         p_job: claim.jobId, p_token: claim.leaseToken, p_state: state, p_progress: progress,
       });
     },
-    fail(claim: AnalysisClaim, code: string, message: string, retry: boolean) {
+    fail(
+      claim: AnalysisClaim, code: string, message: string, retry: boolean,
+      diagnostic: Record<string, unknown> | null = null, delaySeconds: number | null = null,
+    ) {
       return rpc<boolean>("fail", {
         p_job: claim.jobId, p_token: claim.leaseToken, p_code: code, p_message: message, p_retry: retry,
+        p_diagnostic: diagnostic, p_delay_seconds: delaySeconds,
       });
     },
     complete(claim: AnalysisClaim, result: Record<string, unknown>) {

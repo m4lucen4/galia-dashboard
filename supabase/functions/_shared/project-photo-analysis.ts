@@ -1,7 +1,7 @@
 // Project photo analysis: request parsing, Claude vision calls, batch merge,
 // rating selection and result assembly. Pure of persistence: runStep() returns
 // what the worker must checkpoint, complete or fail.
-import { ANTHROPIC_MESSAGES_URL, ANTHROPIC_VERSION, extractMessagesText, MESSAGES_EFFORT, ProviderError, sendMessages } from "./anthropic-messages.ts";
+import { ANTHROPIC_MESSAGES_URL, ANTHROPIC_VERSION, extractMessagesText, MESSAGES_EFFORT, ProviderError } from "./anthropic-messages.ts";
 import { sanitizeDiagnostic } from "./publication-generation-diagnostics.ts";
 import { GenerationError } from "./publication-generation-errors.ts";
 import {
@@ -13,8 +13,23 @@ import type { AnalysisClaim, ImageSource } from "./project-photo-analysis-store.
 export const STORAGE_BUCKET = "user-media";
 export const MAX_FILES = 100;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Anthropic per-image limit
-export const VISION_TIMEOUT_MS = 100_000;
+
+// Time budget (one worker invocation must finish inside the Edge wall clock). The
+// slowest step is a vision step: image fetch (all images in parallel) + one provider
+// call. A new claim may only start while the elapsed time leaves room for that step
+// plus the claim/checkpoint RPCs and base64 encoding (NEW_CLAIM_MARGIN_MS):
+//   NEW_CLAIM_BUDGET_MS + IMAGE_FETCH_TIMEOUT_MS + VISION_TIMEOUT_MS + margin = 150 s.
+export const WORKER_WALL_CLOCK_MS = 150_000;
+export const IMAGE_FETCH_TIMEOUT_MS = 20_000;
+export const VISION_TIMEOUT_MS = 90_000;
 export const TEXT_TIMEOUT_MS = 45_000;
+export const NEW_CLAIM_MARGIN_MS = 20_000;
+export const NEW_CLAIM_BUDGET_MS =
+  WORKER_WALL_CLOCK_MS - IMAGE_FETCH_TIMEOUT_MS - Math.max(VISION_TIMEOUT_MS, TEXT_TIMEOUT_MS) - NEW_CLAIM_MARGIN_MS;
+export const MAX_RETRY_DELAY_SECONDS = 60;
+export const MAX_DESCRIPTION_ATTEMPTS = 3;
+const MAX_ERROR_BODY_BYTES = 4096;
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 413, 422]);
 export const MAX_OUTPUT_TOKENS = 8192;
 export const EDITORIAL_IMAGES = 10;
 export const TAGS_MIN = 8;
@@ -56,34 +71,107 @@ export function parseAnalysisRequest(value: unknown): AnalysisRequest {
 // ---------------------------------------------------------------- errors
 
 export type StepErrorCode =
-  | "provider_unavailable" | "provider_refusal" | "invalid_response" | "image_unavailable"
-  | "description_failed" | "internal_error";
+  | "provider_unavailable" | "provider_refusal" | "provider_rejected" | "provider_auth"
+  | "invalid_response" | "image_unavailable" | "image_too_large" | "description_failed" | "internal_error";
 
 export const stepMessages: Record<StepErrorCode, string> = {
   provider_unavailable: "El proveedor de IA no está disponible. Inténtalo de nuevo.",
   provider_refusal: "La IA no ha podido analizar estas imágenes.",
+  provider_rejected: "El proveedor de IA ha rechazado la solicitud. Inténtalo más tarde o continúa sin IA.",
+  provider_auth: "El análisis con IA no está disponible por un problema de configuración. Continúa sin IA.",
   invalid_response: "La IA no ha devuelto un análisis válido. Inténtalo de nuevo.",
   image_unavailable: "No se han podido leer las imágenes subidas. Vuelve a subirlas.",
+  image_too_large: "Una imagen supera el tamaño máximo permitido para el análisis. Vuelve a subirla.",
   description_failed: "No se ha podido generar la descripción del proyecto.",
   internal_error: "No se ha podido completar el análisis.",
 };
 
+// Worker-only diagnostics: logged and stored in the hidden batch_state, never returned
+// to clients. `reason` is the provider's error type (closed charset), `message` is
+// truncated provider text.
+export interface StepDiagnostic {
+  httpStatus?: number;
+  reason?: string;
+  message?: string;
+  retryAfterSeconds?: number;
+}
+
+export interface StepErrorOptions {
+  /** Replaces the generic Spanish message of the code (safe, client-visible text). */
+  userMessage?: string;
+  diagnostic?: StepDiagnostic;
+}
+
 export class StepError extends Error {
   readonly code: StepErrorCode;
   readonly retry: boolean;
-  constructor(code: StepErrorCode, retry: boolean) {
+  readonly userMessage?: string;
+  readonly diagnostic?: StepDiagnostic;
+  constructor(code: StepErrorCode, retry: boolean, options: StepErrorOptions = {}) {
     super(code);
     this.code = code;
     this.retry = retry;
+    this.userMessage = options.userMessage;
+    this.diagnostic = options.diagnostic;
   }
+}
+
+// Non-2xx answer of the provider (status, error type and retry-after survive; the
+// body is never returned to the browser).
+export class ProviderHttpError extends Error {
+  readonly status: number;
+  readonly reason: string;
+  readonly providerMessage?: string;
+  readonly retryAfterSeconds?: number;
+  constructor(status: number, reason: string, providerMessage?: string, retryAfterSeconds?: number) {
+    super(`provider_http_${status}`);
+    this.status = status;
+    this.reason = reason;
+    this.providerMessage = providerMessage;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+// 400/401/403/404/413/422 will fail again with the same request: fail the job at once
+// with a specific code. 429, 5xx (incl. 529) and anything else stay retryable.
+export function classifyProviderStatus(status: number): { code: StepErrorCode; retry: boolean } {
+  if (!NON_RETRYABLE_STATUSES.has(status)) return { code: "provider_unavailable", retry: true };
+  return { code: status === 401 || status === 403 ? "provider_auth" : "provider_rejected", retry: false };
 }
 
 export function toStepError(error: unknown): StepError {
   if (error instanceof StepError) return error;
+  if (error instanceof ProviderHttpError) {
+    const { code, retry } = classifyProviderStatus(error.status);
+    return new StepError(code, retry, {
+      diagnostic: {
+        httpStatus: error.status, reason: error.reason,
+        ...(error.providerMessage ? { message: error.providerMessage } : {}),
+        ...(error.retryAfterSeconds !== undefined ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+      },
+    });
+  }
   if (error instanceof ProviderError) {
-    return new StepError(error.code, error.code !== "provider_refusal");
+    const { httpStatus, reason } = error.diagnostic;
+    return new StepError(error.code, error.code !== "provider_refusal", {
+      diagnostic: { ...(httpStatus !== undefined ? { httpStatus } : {}), reason },
+    });
   }
   return new StepError("internal_error", false);
+}
+
+// Backoff of the SQL (15 s x attempt) raised to the provider's retry-after, capped.
+// The SQL applies the same formula; this value schedules the in-process re-wake.
+export function retryDelaySeconds(attempt: number, retryAfterSeconds?: number): number {
+  return Math.min(MAX_RETRY_DELAY_SECONDS, Math.max(15 * attempt, retryAfterSeconds ?? 0));
+}
+
+// Retry-After is delta-seconds or an HTTP date.
+export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const seconds = /^\d{1,6}$/u.test(raw) ? Number(raw) : (Date.parse(raw) - now) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : undefined;
 }
 
 // ---------------------------------------------------------------- types
@@ -107,6 +195,9 @@ export interface AnalysisState {
   heroica?: string;
   descripcion?: string;
   model?: string;
+  // Description retries: corrective feedback for the next prompt (persisted across claims).
+  descriptionAttempts?: number;
+  descriptionFeedback?: { words: number; previous: string };
 }
 
 export interface RunConfig {
@@ -146,6 +237,13 @@ export function readState(raw: unknown): AnalysisState {
     ...(typeof source.heroica === "string" ? { heroica: source.heroica } : {}),
     ...(typeof source.descripcion === "string" ? { descripcion: source.descripcion } : {}),
     ...(typeof source.model === "string" ? { model: source.model } : {}),
+    ...(typeof source.descriptionAttempts === "number" && Number.isInteger(source.descriptionAttempts) &&
+      source.descriptionAttempts >= 0 ? { descriptionAttempts: source.descriptionAttempts } : {}),
+    ...(record(source.descriptionFeedback) && typeof source.descriptionFeedback.words === "number" &&
+      typeof source.descriptionFeedback.previous === "string"
+      ? { descriptionFeedback: {
+        words: source.descriptionFeedback.words, previous: source.descriptionFeedback.previous.slice(0, 6000),
+      } } : {}),
   };
 }
 
@@ -173,21 +271,63 @@ export function toBase64(bytes: Uint8Array): string {
 
 type ContentBlock = Record<string, unknown>;
 
-async function imageBlock(url: string, source: ImageSource, fetcher: typeof fetch): Promise<ContentBlock> {
+// Reads a body without ever holding more than `max` bytes: false when it is larger.
+// Content-Length is only a hint (absent with chunked/compressed bodies), so the
+// stream itself is capped.
+async function readCapped(response: Response, max: number): Promise<Uint8Array | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+async function imageBlock(
+  url: string, stem: string, source: ImageSource, fetcher: typeof fetch,
+): Promise<ContentBlock> {
   if (source === "url") return { type: "image", source: { type: "url", url } };
   let response: Response;
-  try { response = await fetcher(url, { signal: AbortSignal.timeout(30000) }); } catch {
+  try { response = await fetcher(url, { signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS) }); } catch {
     throw new StepError("image_unavailable", true);
   }
   if (!response.ok) {
     await response.body?.cancel();
     throw new StepError("image_unavailable", true);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
   const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES || (type !== undefined && type !== "image/jpeg")) {
+  if (type !== undefined && type !== "image/jpeg") {
+    await response.body?.cancel();
     throw new StepError("image_unavailable", false);
   }
+  let bytes: Uint8Array | null;
+  try { bytes = await readCapped(response, MAX_IMAGE_BYTES); } catch {
+    throw new StepError("image_unavailable", true);
+  }
+  // `stem` already matched the strict stem pattern, so it is safe in a client message.
+  if (bytes === null) {
+    throw new StepError("image_too_large", false, {
+      userMessage: `La imagen ${stem}.jpg supera el límite de ${MAX_IMAGE_BYTES / (1024 * 1024)} MB para el análisis. Vuelve a subirla.`,
+    });
+  }
+  if (bytes.length === 0) throw new StepError("image_unavailable", false);
   return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: toBase64(bytes) } };
 }
 
@@ -196,7 +336,7 @@ async function photoBlocks(
   stems: string[], claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch,
 ): Promise<ContentBlock[]> {
   const images = await Promise.all(stems.map((stem) =>
-    imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), config.imageSource, fetcher)
+    imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), stem, config.imageSource, fetcher)
   ));
   return stems.flatMap((stem, i) => [images[i], { type: "text", text: `[Foto: ${stem}.jpg]` }]);
 }
@@ -211,7 +351,30 @@ interface VisionInput {
   maxTokens: number;
 }
 
-// sendMessages() only builds text blocks; this is the same transport with image blocks.
+// Status, error type and a truncated message of a provider error (bounded read).
+// Only the worker log and the hidden batch_state ever see them; clients get the
+// fixed Spanish message of the mapped code.
+async function providerHttpError(response: Response): Promise<ProviderHttpError> {
+  const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+  let reason = "http_error";
+  let message: string | undefined;
+  try {
+    const body = await readCapped(response, MAX_ERROR_BODY_BYTES);
+    const parsed: unknown = body ? JSON.parse(new TextDecoder().decode(body)) : null;
+    const detail = record(parsed) && record(parsed.error) ? parsed.error : {};
+    if (typeof detail.type === "string" && /^[a-z_]{1,64}$/u.test(detail.type)) reason = detail.type;
+    if (typeof detail.message === "string") {
+      message = [...detail.message].map((char) => (char.codePointAt(0)! < 32 || char === "\u007f" ? " " : char))
+        .join("").replace(/\s+/gu, " ").trim().slice(0, 200) || undefined;
+    }
+  } catch {
+    // Unreadable body: the status alone classifies the failure.
+  }
+  return new ProviderHttpError(response.status, reason, message, retryAfter);
+}
+
+// Text and image calls share this transport (the shared sendMessages() hides the
+// status class and retry-after that the worker needs).
 export async function sendVision(
   input: VisionInput, apiKey: string, timeoutMs: number, fetcher: typeof fetch = fetch,
 ) {
@@ -238,11 +401,7 @@ export async function sendVision(
       ? "provider_timeout" : "network_error";
     throw new ProviderError("provider_unavailable", { ...metadata(), reason });
   }
-  // Raw provider error bodies are never read, logged or persisted (429/529 stay retryable).
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new ProviderError("provider_unavailable", { ...metadata(), reason: "http_error", httpStatus: response.status });
-  }
+  if (!response.ok) throw await providerHttpError(response);
   let data: unknown;
   try { data = await response.json(); } catch {
     throw new ProviderError("invalid_response", { ...metadata(), reason: "invalid_json", httpStatus: response.status });
@@ -403,6 +562,8 @@ export function buildResult(state: AnalysisState, files: string[], claim: Analys
     foto_tags: files.map((stem) => {
       const photo = byName.get(`${stem}.jpg`);
       if (!photo) throw new StepError("internal_error", false);
+      // The internal score never leaves the worker.
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { puntuacion: _score, ...fields } = photo;
       return {
         ...fields,
@@ -457,13 +618,16 @@ async function runTags(state: AnalysisState, config: RunConfig, fetcher: typeof 
   if (ranked.length >= TAGS_MIN && ranked.length <= TAGS_MAX) {
     return { ...state, tags: ranked.map(({ tag }) => tag) };
   }
-  const response = await sendMessages({
+  const response = await sendVision({
     model: config.model,
     system: TAGS_PROMPT,
-    userTexts: [JSON.stringify({
-      tags_propuestos: ranked.slice(0, 80).map(({ tag, count }) => ({ tag, lotes: count })),
-      descripciones_fotos: state.photos.slice(0, 30).map((photo) => photo.descripcion_corta),
-    })],
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        tags_propuestos: ranked.slice(0, 80).map(({ tag, count }) => ({ tag, lotes: count })),
+        descripciones_fotos: state.photos.slice(0, 30).map((photo) => photo.descripcion_corta),
+      }),
+    }],
     schema: TAGS_SCHEMA,
     maxTokens: MAX_OUTPUT_TOKENS,
   }, config.apiKey, TEXT_TIMEOUT_MS, fetcher);
@@ -474,12 +638,27 @@ async function runTags(state: AnalysisState, config: RunConfig, fetcher: typeof 
   return { ...state, tags };
 }
 
+export function wordCount(value: string): number {
+  return words(value);
+}
+
 export function validateDescription(value: unknown): string {
   const text = typeof value === "string" ? value.trim() : "";
   const count = words(text);
   // A failed description is a failed job: never succeed with an empty/short text.
   if (count < WORDS_MIN || count > WORDS_MAX) throw new StepError("description_failed", true);
   return text;
+}
+
+// Re-prompt data after an out-of-range description (empty when the last try was fine).
+export function correctionFor(feedback: AnalysisState["descriptionFeedback"]): Record<string, unknown> {
+  if (!feedback) return {};
+  const direction = feedback.words < WORDS_MIN ? "demasiado corta" : "demasiado larga";
+  return {
+    correccion: `Tu respuesta anterior tenía ${feedback.words} palabras (${direction}). ` +
+      `La descripción debe tener entre ${WORDS_MIN} y ${WORDS_MAX} palabras; apunta a unas 320.`,
+    descripcion_anterior: feedback.previous,
+  };
 }
 
 async function runEditorial(
@@ -492,6 +671,7 @@ async function runEditorial(
     { type: "text", text: JSON.stringify({
       tags_proyecto: state.tags ?? [],
       descripciones_cortas: candidates.map((photo) => ({ filename: photo.filename, descripcion: photo.descripcion_corta })),
+      ...correctionFor(state.descriptionFeedback),
     }) },
   ];
   let response;
@@ -507,11 +687,26 @@ async function runEditorial(
   }
   let data: Record<string, unknown>;
   try { data = parseJsonObject(response.text); } catch { throw new StepError("description_failed", true); }
-  const descripcion = validateDescription(data.descripcion);
+  const text = typeof data.descripcion === "string" ? data.descripcion.trim() : "";
+  const count = words(text);
+  if (count < WORDS_MIN || count > WORDS_MAX) {
+    // Wrong length: checkpoint feedback (word count) so the next claim re-prompts with
+    // it instead of repeating the same request; bounded by descriptionAttempts.
+    const attempts = (state.descriptionAttempts ?? 0) + 1;
+    if (attempts >= MAX_DESCRIPTION_ATTEMPTS) throw new StepError("description_failed", false);
+    return {
+      ...state, model: response.model, descriptionAttempts: attempts,
+      descriptionFeedback: { words: count, previous: text.slice(0, 6000) },
+    };
+  }
+  const descripcion = validateDescription(text);
   const chosen = typeof data.foto_heroica === "string" ? data.foto_heroica.trim() : "";
   // The model picks among the shown candidates; anything else falls back to the top score.
   const heroica = candidates.some((photo) => photo.filename === chosen) ? chosen : candidates[0].filename;
-  return { ...state, heroica, descripcion, model: response.model };
+  const done: AnalysisState = { ...state, heroica, descripcion, model: response.model };
+  delete done.descriptionFeedback;
+  delete done.descriptionAttempts;
+  return done;
 }
 
 // Runs exactly one step. Throws StepError/ProviderError for the worker to map.

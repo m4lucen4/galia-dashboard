@@ -632,7 +632,8 @@
         "continueWithoutAi": "Continuar sin IA",
         "startError": "No se pudo iniciar el análisis.",
         "genericError": "El análisis no se pudo completar.",
-        "pollError": "Se perdió la conexión con el análisis. Reinténtalo."
+        "pollError": "Se perdió la conexión con el análisis. Reinténtalo.",
+        "stalled": "El análisis no avanza desde hace unos minutos. Pulsa «Reintentar análisis» para reanudarlo."
       },
       "discardDraftTitle": "¿Descartar el proyecto?",
       "discardDraftDescription": "Si cierras sin guardar, se borrarán el borrador, sus fotografías y el análisis. Esta acción no se puede deshacer.",

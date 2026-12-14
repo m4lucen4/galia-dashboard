@@ -4,6 +4,11 @@
 -- SECURITY DEFINER RPCs, leases recovered by the next claim, no network calls
 -- inside these transactions. No scheduler is enabled by this migration.
 --
+-- Hardening (T9): per-user daily quota inside start(), stale active jobs are failed
+-- by the next start instead of blocking it with a conflict, completed batches of a
+-- failed job are carried over to a new start with the same files, and provider
+-- diagnostics are kept in the worker-only batch_state (never readable by clients).
+--
 -- Worker access is RPC-only: service_role has no direct table privileges.
 -- The browser only reads (RLS + column grants) and never writes.
 begin;
@@ -39,12 +44,15 @@ create table public.project_photo_analysis_jobs (
   batch_size smallint not null default 8 check (batch_size between 1 and 12),
   -- Browser-visible progress: { phase, total, processed, batchesTotal, batchesDone }.
   progress jsonb not null default '{}'::jsonb,
-  -- Worker-only checkpoint (per-batch results, tag candidates, heroica, description).
-  -- Not readable by the browser (column grants below).
+  -- Worker-only checkpoint (per-batch results, tag candidates, heroica, description)
+  -- and, once a job has failed for good, `diagnostic` (provider status/reason).
+  -- Not readable by the browser (column grants below). Kept on failure so a new start
+  -- with the same files resumes from the completed batches.
   batch_state jsonb not null default '{}'::jsonb,
   result jsonb,
   error_code text check (error_code in (
-    'provider_unavailable', 'provider_refusal', 'invalid_response', 'image_unavailable',
+    'provider_unavailable', 'provider_refusal', 'provider_rejected', 'provider_auth',
+    'invalid_response', 'image_unavailable', 'image_too_large',
     'description_failed', 'project_changed', 'lease_expired', 'internal_error'
   )),
   error text check (length(error) <= 300),
@@ -62,6 +70,9 @@ create unique index project_photo_analysis_one_active_project
   on public.project_photo_analysis_jobs (project_id) where status in ('queued', 'running');
 create index project_photo_analysis_project_history
   on public.project_photo_analysis_jobs (project_id, created_at desc);
+-- Quota window lookups (requested_by, last 24 h).
+create index project_photo_analysis_requester_recent
+  on public.project_photo_analysis_jobs (requested_by, created_at desc);
 
 alter table public.project_photo_analysis_jobs enable row level security;
 revoke all on public.project_photo_analysis_jobs from public, anon, authenticated, service_role;
@@ -95,20 +106,35 @@ returns jsonb language sql volatile security definer set search_path = '' as $$
   ) from public.project_photo_analysis_jobs j where j.id = p_job;
 $$;
 
--- Enqueue. Rights (owner or admin), file validation and the one-active-job rule
--- share one transaction. An active job for the same files is returned as is.
+-- Enqueue. Rights (owner or admin), file validation, the daily quota and the
+-- one-active-job rule share one transaction (project row locked first).
+--   * An active job for the same files is returned as is (reused, not counted).
+--   * An active job for different files that made no progress for longer than its
+--     lease plus a margin (4 min since updated_at, lease expired for 1 min) is failed
+--     as `lease_expired` and replaced; a live one still answers `conflict`.
+--   * Non-admin requesters may start p_daily_limit jobs per rolling 24 h
+--     (`quota_exceeded`); admins are exempt.
+--   * A new job for the same files and batch size as a recent failed one (same
+--     project, last 24 h, not project_changed) resumes from its completed batches.
 create function public.project_photo_analysis_start(
-  p_actor uuid, p_project bigint, p_files jsonb, p_model text, p_batch_size integer
+  p_actor uuid, p_project bigint, p_files jsonb, p_model text, p_batch_size integer,
+  p_daily_limit integer default 10
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_owner uuid;
+  v_admin boolean;
   v_job public.project_photo_analysis_jobs%rowtype;
   v_batch integer := coalesce(p_batch_size, 8);
+  v_limit integer := coalesce(p_daily_limit, 10);
+  v_count integer;
+  v_carry jsonb;
+  v_done integer := 0;
+  v_total integer;
 begin
   if p_actor is null or p_project is null or p_project <= 0 or p_files is null
     or jsonb_typeof(p_files) <> 'array' or jsonb_array_length(p_files) not between 1 and 100
     or p_model is null or p_model !~ '^claude-[a-zA-Z0-9._:-]{1,113}$'
-    or v_batch not between 1 and 12 then
+    or v_batch not between 1 and 12 or v_limit not between 1 and 10000 then
     raise exception 'invalid_request';
   end if;
   if exists (
@@ -117,28 +143,63 @@ begin
   ) or (select count(distinct f #>> '{}') from jsonb_array_elements(p_files) f) <> jsonb_array_length(p_files) then
     raise exception 'invalid_request';
   end if;
+  v_total := jsonb_array_length(p_files);
 
   select p."user" into v_owner from public.projects p where p.id = p_project for update;
-  if not found or (v_owner is distinct from p_actor and not exists (
-    select 1 from public."userData" u where u.uid = p_actor and u.role = 'admin'
-  )) then raise exception 'forbidden'; end if;
+  if not found then raise exception 'forbidden'; end if;
+  v_admin := exists (select 1 from public."userData" u where u.uid = p_actor and u.role = 'admin');
+  if v_owner is distinct from p_actor and not v_admin then raise exception 'forbidden'; end if;
   if v_owner is null then raise exception 'invalid_project'; end if;
 
   select * into v_job from public.project_photo_analysis_jobs
     where project_id = p_project and status in ('queued', 'running') for update;
   if found then
-    if v_job.files <> p_files then raise exception 'conflict'; end if;
-    return public.project_photo_analysis_summary(v_job.id) || jsonb_build_object('reused', true);
+    if v_job.files = p_files then
+      return public.project_photo_analysis_summary(v_job.id) || jsonb_build_object('reused', true);
+    end if;
+    if v_job.updated_at < clock_timestamp() - interval '240 seconds'
+      and (v_job.lease_until is null or v_job.lease_until < clock_timestamp() - interval '60 seconds') then
+      -- Stale: the batch_state stays (hidden) so a later start with those files can resume.
+      update public.project_photo_analysis_jobs set status = 'failed', error_code = 'lease_expired',
+        error = 'El análisis anterior no ha avanzado y se ha cancelado.',
+        lease_token = null, lease_until = null, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+        where id = v_job.id;
+    else
+      raise exception 'conflict';
+    end if;
+  end if;
+
+  if not v_admin then
+    -- Serializes concurrent starts of the same user (different projects) so the count
+    -- below cannot be raced. Lock order: project row, then this advisory lock.
+    perform pg_advisory_xact_lock(hashtextextended('project_photo_analysis_quota:' || p_actor::text, 0));
+    select count(*) into v_count from public.project_photo_analysis_jobs
+      where requested_by = p_actor and created_at > clock_timestamp() - interval '24 hours';
+    if v_count >= v_limit then raise exception 'quota_exceeded'; end if;
+  end if;
+
+  select j.batch_state - 'diagnostic' - 'descriptionAttempts' - 'descriptionFeedback' into v_carry
+    from public.project_photo_analysis_jobs j
+    where j.project_id = p_project and j.status = 'failed' and j.files = p_files and j.batch_size = v_batch
+      and j.error_code is distinct from 'project_changed'
+      and j.completed_at > clock_timestamp() - interval '24 hours'
+      and jsonb_typeof(j.batch_state -> 'photos') = 'array'
+      and jsonb_typeof(j.batch_state -> 'nextBatch') = 'number'
+    order by j.completed_at desc limit 1;
+  if v_carry is not null then
+    v_done := least(((v_total + v_batch - 1) / v_batch), (v_carry ->> 'nextBatch')::integer);
   end if;
 
   insert into public.project_photo_analysis_jobs(
-    project_id, owner_id, requested_by, requested_model, storage_base_path, files, batch_size, progress
+    project_id, owner_id, requested_by, requested_model, storage_base_path, files, batch_size, batch_state, progress
   ) values (
     p_project, v_owner, p_actor, p_model, v_owner::text || '/proyectos/' || p_project::text, p_files, v_batch,
-    jsonb_build_object('phase', 'queued', 'total', jsonb_array_length(p_files), 'processed', 0,
-      'batchesTotal', ((jsonb_array_length(p_files) + v_batch - 1) / v_batch), 'batchesDone', 0)
+    coalesce(v_carry, '{}'::jsonb),
+    jsonb_build_object('phase', 'queued', 'total', v_total, 'processed', least(v_total, v_done * v_batch),
+      'batchesTotal', ((v_total + v_batch - 1) / v_batch), 'batchesDone', v_done)
   ) returning * into v_job;
-  return public.project_photo_analysis_summary(v_job.id) || jsonb_build_object('reused', false);
+  return public.project_photo_analysis_summary(v_job.id)
+    || jsonb_build_object('reused', false, 'resumedBatches', v_done);
 end;
 $$;
 
@@ -162,7 +223,7 @@ begin
     select p."user" into v_owner from public.projects p where p.id = v_job.project_id;
     if v_owner is distinct from v_job.owner_id then
       update public.project_photo_analysis_jobs set status = 'failed', error_code = 'project_changed',
-        error = 'El proyecto se ha eliminado o ha cambiado de propietario.',
+        error = 'El proyecto se ha eliminado o ha cambiado de propietario.', batch_state = '{}'::jsonb,
         lease_token = null, lease_until = null, completed_at = clock_timestamp(), updated_at = clock_timestamp()
         where id = v_job.id;
       continue;
@@ -207,28 +268,41 @@ end;
 $$;
 
 -- Step failure: retryable ones release the lease with backoff until the step has
--- used its three attempts; everything else fails the job.
+-- used its three attempts; everything else fails the job. The backoff is
+-- 15 s x attempt, raised to p_delay_seconds (provider retry-after) and capped at 60 s.
+-- A permanent failure keeps the completed batches (hidden batch_state) for a resume
+-- and stores p_diagnostic (provider status/reason; never exposed to clients) next to them.
 create function public.project_photo_analysis_fail(
-  p_job uuid, p_token uuid, p_code text, p_message text, p_retry boolean
+  p_job uuid, p_token uuid, p_code text, p_message text, p_retry boolean,
+  p_diagnostic jsonb default null, p_delay_seconds integer default null
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   v_job public.project_photo_analysis_jobs%rowtype;
+  v_diagnostic jsonb;
 begin
   if p_code is null or p_code not in (
-    'provider_unavailable', 'provider_refusal', 'invalid_response', 'image_unavailable',
+    'provider_unavailable', 'provider_refusal', 'provider_rejected', 'provider_auth',
+    'invalid_response', 'image_unavailable', 'image_too_large',
     'description_failed', 'project_changed', 'internal_error'
   ) then raise exception 'invalid_request'; end if;
+  v_diagnostic := case when jsonb_typeof(p_diagnostic) = 'object' and length(p_diagnostic::text) <= 2000
+    then p_diagnostic else null end;
   select * into v_job from public.project_photo_analysis_jobs
     where id = p_job and lease_token = p_token and status = 'running' for update;
   if not found then return false; end if;
   if coalesce(p_retry, false) and v_job.step_attempts < 3 then
     update public.project_photo_analysis_jobs set lease_token = null, lease_until = null,
-      available_at = clock_timestamp() + interval '15 seconds' * v_job.step_attempts,
+      available_at = clock_timestamp() + make_interval(secs =>
+        least(60, greatest(coalesce(p_delay_seconds, 0), 15 * v_job.step_attempts))),
       updated_at = clock_timestamp() where id = p_job;
   else
     update public.project_photo_analysis_jobs set status = 'failed', error_code = p_code,
       error = left(coalesce(nullif(btrim(p_message), ''), 'No se ha podido completar el análisis.'), 300),
-      batch_state = '{}'::jsonb, lease_token = null, lease_until = null,
+      batch_state = case
+        when p_code = 'project_changed' then '{}'::jsonb
+        when v_diagnostic is null then v_job.batch_state
+        else v_job.batch_state || jsonb_build_object('diagnostic', v_diagnostic) end,
+      lease_token = null, lease_until = null,
       completed_at = clock_timestamp(), updated_at = clock_timestamp() where id = p_job;
   end if;
   return true;
@@ -314,16 +388,16 @@ $$;
 
 revoke all on function public.project_photo_analysis_summary(uuid),
   public.project_photo_analysis_text_array(jsonb) from public, anon, authenticated, service_role;
-revoke all on function public.project_photo_analysis_start(uuid, bigint, jsonb, text, integer),
+revoke all on function public.project_photo_analysis_start(uuid, bigint, jsonb, text, integer, integer),
   public.project_photo_analysis_claim(),
   public.project_photo_analysis_checkpoint(uuid, uuid, jsonb, jsonb),
-  public.project_photo_analysis_fail(uuid, uuid, text, text, boolean),
+  public.project_photo_analysis_fail(uuid, uuid, text, text, boolean, jsonb, integer),
   public.project_photo_analysis_complete(uuid, uuid, jsonb)
   from public, anon, authenticated, service_role;
-grant execute on function public.project_photo_analysis_start(uuid, bigint, jsonb, text, integer),
+grant execute on function public.project_photo_analysis_start(uuid, bigint, jsonb, text, integer, integer),
   public.project_photo_analysis_claim(),
   public.project_photo_analysis_checkpoint(uuid, uuid, jsonb, jsonb),
-  public.project_photo_analysis_fail(uuid, uuid, text, text, boolean),
+  public.project_photo_analysis_fail(uuid, uuid, text, text, boolean, jsonb, integer),
   public.project_photo_analysis_complete(uuid, uuid, jsonb) to service_role;
 
 commit;

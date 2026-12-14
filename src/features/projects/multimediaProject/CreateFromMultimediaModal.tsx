@@ -363,9 +363,11 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                   <PillButton variant="outline" onClick={project.continueWithoutAi}>
                     {t("projects.multimedia.analysis.continueWithoutAi")}
                   </PillButton>
-                  <PillButton onClick={project.retryAnalysis}>
-                    {t("projects.multimedia.analysis.retry")}
-                  </PillButton>
+                  {project.canRetryAnalysis && (
+                    <PillButton onClick={project.retryAnalysis}>
+                      {t("projects.multimedia.analysis.retry")}
+                    </PillButton>
+                  )}
                 </>
               )}
               {phase === "discarding" && (

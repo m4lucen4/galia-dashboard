@@ -37,14 +37,34 @@ export interface AnalysisJob {
   result: AnalysisResult | null;
   error_code: string | null;
   error: string | null;
+  /** Changes on every claim/checkpoint/failure of the worker: the liveness signal. */
+  updated_at: string;
 }
 
 export const ANALYSIS_POLL_INTERVAL_MS = 3000;
+/**
+ * A queued/running job whose `updated_at` does not change for this long is
+ * treated as stuck (a healthy step takes under 2 minutes, a retry backoff 1).
+ */
+export const ANALYSIS_STALL_TIMEOUT_MS = 3 * 60 * 1000;
 
 const JOB_COLUMNS =
-  "id, project_id, status, progress, result, error_code, error, files, storage_base_path, completed_at";
+  "id, project_id, status, progress, result, error_code, error, files, storage_base_path, updated_at, completed_at";
 
 const FALLBACK_START_ERROR = "No se pudo iniciar el análisis.";
+
+/** Start failure with the server's error code (e.g. `quota_exceeded`, `analysis_not_ready`). */
+export class AnalysisStartError extends Error {
+  readonly code?: string;
+  readonly retryable: boolean;
+
+  constructor(message: string, code?: string, retryable = true) {
+    super(message);
+    this.name = "AnalysisStartError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
 
 /** Starts (or reuses) the analysis job for the given stems and returns its id. */
 export async function startProjectPhotoAnalysis(
@@ -58,13 +78,19 @@ export async function startProjectPhotoAnalysis(
 
   if (error) {
     let message = FALLBACK_START_ERROR;
+    let code: string | undefined;
+    let retryable = true;
     if (error instanceof FunctionsHttpError) {
       const body = (await error.context.json().catch(() => null)) as {
         message?: string;
+        code?: string;
+        retryable?: boolean;
       } | null;
       if (body?.message) message = body.message;
+      if (typeof body?.code === "string") code = body.code;
+      if (typeof body?.retryable === "boolean") retryable = body.retryable;
     }
-    throw new Error(message);
+    throw new AnalysisStartError(message, code, retryable);
   }
 
   const jobId = (data as { jobId?: string } | null)?.jobId;

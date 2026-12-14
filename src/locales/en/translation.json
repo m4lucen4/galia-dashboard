@@ -629,7 +629,8 @@
         "continueWithoutAi": "Continue without AI",
         "startError": "The analysis could not be started.",
         "genericError": "The analysis could not be completed.",
-        "pollError": "The connection to the analysis was lost. Please retry."
+        "pollError": "The connection to the analysis was lost. Please retry.",
+        "stalled": "The analysis has not progressed for a few minutes. Press “Retry analysis” to resume it."
       },
       "discardDraftTitle": "Discard the project?",
       "discardDraftDescription": "If you close without saving, the draft, its photos and the analysis will be deleted. This cannot be undone.",

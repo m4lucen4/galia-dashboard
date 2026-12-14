@@ -1,11 +1,17 @@
 import { corsHeaders, GenerationError, jsonResponse, safeFailure } from "../_shared/publication-generation-errors.ts";
+import { safeAnalysisFailure } from "../_shared/project-photo-analysis-errors.ts";
 import { createStore, type Environment, modelFromEnv } from "../_shared/publication-generation-store.ts";
 import { parseAnalysisRequest } from "../_shared/project-photo-analysis.ts";
-import { batchSizeFromEnv, createAnalysisStore, wakeAnalysisWorker } from "../_shared/project-photo-analysis-store.ts";
+import {
+  assertAnalysisReady, batchSizeFromEnv, createAnalysisStore, dailyLimitFromEnv, wakeAnalysisWorker,
+} from "../_shared/project-photo-analysis-store.ts";
 
 // Entry: POST { projectId, fileStems } with the user's JWT. Owner/admin rights,
-// validation and the one-active-job rule are enforced by one service-only RPC.
-// Returns { jobId, status, total, ... }; the browser then polls the job row.
+// validation, the daily quota and the one-active-job rule (a stale job is replaced)
+// are enforced by one service-only RPC. The worker configuration is validated first,
+// so no job is created that could never run (503 analysis_not_ready).
+// Returns { jobId, status, total, ... }; the browser then polls the job row. Every
+// accepted call (also a reused job) re-wakes the worker.
 export function createHandler(
   env: Environment,
   fetcher: typeof fetch = fetch,
@@ -26,8 +32,9 @@ export function createHandler(
       try { body = JSON.parse(text); } catch { throw new GenerationError("invalid_request"); }
       const input = parseAnalysisRequest(body);
       const actor = await createStore(env, fetcher).getUser(authorization);
+      assertAnalysisReady(env);
       const job = await createAnalysisStore(env, fetcher)
-        .start(actor, input.projectId, input.fileStems, modelFromEnv(env), batchSizeFromEnv(env));
+        .start(actor, input.projectId, input.fileStems, modelFromEnv(env), batchSizeFromEnv(env), dailyLimitFromEnv(env));
       const response = jsonResponse(job);
       if (waitUntil && (job.status === "queued" || job.status === "running")) {
         try { waitUntil(wakeAnalysisWorker(env, fetcher)); } catch {
@@ -36,7 +43,7 @@ export function createHandler(
       }
       return response;
     } catch (error) {
-      const failure = safeFailure(error);
+      const failure = safeAnalysisFailure(error);
       return jsonResponse(failure.body, failure.status);
     }
   };

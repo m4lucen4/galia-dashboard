@@ -1,14 +1,16 @@
 import { GenerationError, jsonResponse, safeFailure } from "../_shared/publication-generation-errors.ts";
 import { type Environment, workerAuthorized } from "../_shared/publication-generation-store.ts";
-import { runStep, stepMessages, toStepError } from "../_shared/project-photo-analysis.ts";
+import {
+  NEW_CLAIM_BUDGET_MS, retryDelaySeconds, runStep, StepError, stepMessages, toStepError,
+} from "../_shared/project-photo-analysis.ts";
 import {
   type AnalysisClaim, analysisConfig, createAnalysisStore, WORKER_SECRET_HEADER, wakeAnalysisWorker,
   workerSecretFromEnv,
 } from "../_shared/project-photo-analysis-store.ts";
 
-// Time already spent after which no further claim is started in this invocation.
-// A step can take up to ~100s of provider time, so this keeps the total under 150s.
-const NEW_CLAIM_BUDGET_MS = 25_000;
+// NEW_CLAIM_BUDGET_MS (shared module): time already spent after which no further claim
+// is started in this invocation. Derived so that claim start + image fetch timeout +
+// vision timeout + RPC margin stays below the 150 s Edge wall clock.
 const MAX_CLAIMS = 3;
 
 type Outcome = { kind: "continue" } | { kind: "retry"; delayMs: number } | { kind: "done" } | { kind: "fenced" };
@@ -28,7 +30,11 @@ export function createHandler(
       if (!secret || !await workerAuthorized(request.headers.get(WORKER_SECRET_HEADER), secret)) {
         throw new GenerationError("unauthorized");
       }
-      const config = analysisConfig(env);
+      let config;
+      try { config = analysisConfig(env); } catch (error) {
+        console.error(JSON.stringify({ event: "project_photo_analysis_worker_not_ready" }));
+        throw error;
+      }
       const store = createAnalysisStore(env, fetcher);
       const started = Date.now();
       let claimed = 0;
@@ -52,12 +58,25 @@ export function createHandler(
           // A failed checkpoint/complete write (network blip, timeout, deadlock) is
           // transient: requeue the step instead of failing the job for good.
           const failure = writing
-            ? { code: "internal_error" as const, retry: true }
+            ? new StepError("internal_error", true)
             : toStepError(error);
-          const ok = await store.fail(claim, failure.code, stepMessages[failure.code], failure.retry);
+          const retryAfter = failure.diagnostic?.retryAfterSeconds;
+          const delaySeconds = retryDelaySeconds(claim.attempt, retryAfter);
+          // Operator diagnostics only: status/reason stay in logs and the hidden batch_state.
+          console.error(JSON.stringify({
+            event: "project_photo_analysis_step_failed", jobId: claim.jobId, attempt: claim.attempt,
+            code: failure.code, retry: failure.retry, httpStatus: failure.diagnostic?.httpStatus,
+            reason: failure.diagnostic?.reason, providerMessage: failure.diagnostic?.message,
+            retryAfterSeconds: retryAfter,
+          }));
+          const ok = await store.fail(
+            claim, failure.code, failure.userMessage ?? stepMessages[failure.code], failure.retry,
+            failure.diagnostic ? { ...failure.diagnostic, code: failure.code } : null,
+            failure.retry ? delaySeconds : null,
+          );
           if (!ok) return { kind: "fenced" };
           // The SQL fails the job for good once a step has used its 3 attempts.
-          return failure.retry && claim.attempt < 3 ? { kind: "retry", delayMs: 15_000 * claim.attempt } : { kind: "done" };
+          return failure.retry && claim.attempt < 3 ? { kind: "retry", delayMs: delaySeconds * 1000 } : { kind: "done" };
         }
       };
 
