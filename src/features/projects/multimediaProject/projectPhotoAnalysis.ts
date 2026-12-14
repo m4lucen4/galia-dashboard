@@ -1,0 +1,129 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
+import { supabase } from "@/helpers/supabase";
+import { MAX_PROJECT_IMAGES } from "@/redux/actions/ProjectActions";
+import type { ProjectDataProps, ProjectImageData } from "@/types";
+
+// Client of the backend contract in docs/project-photo-analysis.md (S7).
+
+export type AnalysisStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface AnalysisProgress {
+  phase?: "queued" | "photos" | "tags" | "description" | "saving" | "done";
+  total?: number;
+  processed?: number;
+  batchesTotal?: number;
+  batchesDone?: number;
+}
+
+export interface AnalysisFotoTag {
+  filename: string;
+  rating: "heroica" | "principal" | "apoyo";
+  supabase_url?: string;
+  descripcion_corta?: string;
+}
+
+export interface AnalysisResult {
+  descripcion: string;
+  tags: string[];
+  heroica: string;
+  foto_tags: AnalysisFotoTag[];
+}
+
+export interface AnalysisJob {
+  id: string;
+  project_id: number | string;
+  status: AnalysisStatus;
+  progress: AnalysisProgress | null;
+  result: AnalysisResult | null;
+  error_code: string | null;
+  error: string | null;
+}
+
+export const ANALYSIS_POLL_INTERVAL_MS = 3000;
+
+const JOB_COLUMNS =
+  "id, project_id, status, progress, result, error_code, error, files, storage_base_path, completed_at";
+
+const FALLBACK_START_ERROR = "No se pudo iniciar el análisis.";
+
+/** Starts (or reuses) the analysis job for the given stems and returns its id. */
+export async function startProjectPhotoAnalysis(
+  projectId: string,
+  fileStems: string[],
+): Promise<string> {
+  const { data, error } = await supabase.functions.invoke(
+    "analyze-project-photos",
+    { body: { projectId, fileStems } },
+  );
+
+  if (error) {
+    let message = FALLBACK_START_ERROR;
+    if (error instanceof FunctionsHttpError) {
+      const body = (await error.context.json().catch(() => null)) as {
+        message?: string;
+      } | null;
+      if (body?.message) message = body.message;
+    }
+    throw new Error(message);
+  }
+
+  const jobId = (data as { jobId?: string } | null)?.jobId;
+  if (!jobId) throw new Error(FALLBACK_START_ERROR);
+  return jobId;
+}
+
+export async function fetchAnalysisJob(jobId: string): Promise<AnalysisJob> {
+  // select("*") is rejected by the column grants: list the columns.
+  const { data, error } = await supabase
+    .from("project_photo_analysis_jobs")
+    .select(JOB_COLUMNS)
+    .eq("id", jobId)
+    .single();
+  if (error) throw error;
+  return data as unknown as AnalysisJob;
+}
+
+/** Heroica first, then principales; capped at the project image limit. */
+export function selectProjectImages(result: AnalysisResult): ProjectImageData[] {
+  const rank = (rating: string) =>
+    rating === "heroica" ? 0 : rating === "principal" ? 1 : 2;
+  return result.foto_tags
+    .filter(
+      (tag) =>
+        tag.supabase_url && (tag.rating === "heroica" || tag.rating === "principal"),
+    )
+    .sort((a, b) => rank(a.rating) - rank(b.rating))
+    .slice(0, MAX_PROJECT_IMAGES)
+    .map((tag) => ({ url: tag.supabase_url as string, status: "pending" as const }));
+}
+
+export interface DraftPrefillInput {
+  projectId: string;
+  ownerUid: string;
+  title: string;
+  year?: string;
+  web?: string;
+  result?: AnalysisResult | null;
+}
+
+/** Form data of the draft: AI output when available, otherwise title/year/web only. */
+export function buildDraftPrefill({
+  projectId,
+  ownerUid,
+  title,
+  year,
+  web,
+  result,
+}: DraftPrefillInput): ProjectDataProps {
+  return {
+    id: projectId,
+    user: ownerUid,
+    title,
+    state: "draft",
+    description: result?.descripcion ?? "",
+    keywords: result ? result.tags.join(", ") : "",
+    weblink: web ?? "",
+    year: year ?? "",
+    image_data: result ? selectProjectImages(result) : [],
+  };
+}

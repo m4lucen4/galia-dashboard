@@ -5,20 +5,25 @@ interface UserSearchSelectorProps {
   users: UserDataProps[];
   selectedUser: string | null;
   onUserSelect: (userId: string | null) => void;
+  /** Lists users of every role instead of only customers and photographers. */
+  includeAllRoles?: boolean;
 }
 
 export const UserSearchSelector: React.FC<UserSearchSelectorProps> = ({
   users,
   selectedUser,
   onUserSelect,
+  includeAllRoles = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
 
   // Filter users based on search term and show selected user always
   const filteredUsers = (() => {
-    const customerUsers = users.filter(
-      (user) => user.role === "customer" || user.role === "photographer",
-    );
+    const customerUsers = includeAllRoles
+      ? users
+      : users.filter(
+          (user) => user.role === "customer" || user.role === "photographer",
+        );
 
     if (searchTerm.length >= 3) {
       // Show search results
@@ -114,7 +119,9 @@ export const UserSearchSelector: React.FC<UserSearchSelectorProps> = ({
         ) : (
           <div className="px-5 py-7 text-center text-sm leading-relaxed text-[#010000]/65">
             {searchTerm.length >= 3
-              ? "No se encontraron usuarios con rol 'customer'"
+              ? includeAllRoles
+                ? "No se encontraron usuarios"
+                : "No se encontraron usuarios con rol 'customer'"
               : searchTerm.length > 0
                 ? `Escribe al menos ${3 - searchTerm.length} caracteres más para buscar`
                 : selectedUser

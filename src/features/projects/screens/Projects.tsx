@@ -4,7 +4,7 @@ import { RootState } from "../../../redux/store";
 import { Drawer } from "../../../components/shared/ui/Drawer";
 import { Alert } from "../../../components/shared/ui/Alert";
 import { PillButton } from "@/components/shared/ui/PillButton";
-import { ChartBarIcon, PlusIcon } from "@heroicons/react/24/outline";
+import { ChartBarIcon } from "@heroicons/react/24/outline";
 import { DropdownButton } from "../../../components/shared/ui/DropdownButton";
 import { errorMessages } from "../../../helpers";
 import {
@@ -27,7 +27,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ProjectsForm } from "../components/ProjectsForm";
 import { UserSearchSelector } from "../components/UserSearchSelector";
-import { MultimediaUploadModal } from "../components/MultimediaUploadModal";
+import { CreateFromMultimediaModal } from "../multimediaProject/CreateFromMultimediaModal";
 import { nasDeleteFolder } from "../../../redux/actions/NasActions";
 import { getProjectNasBaseFolder } from "../../../helpers/nasPaths";
 import { useProjectDrawer } from "../hooks/useProjectDrawer";
@@ -65,12 +65,14 @@ export const Projects = () => {
     isEditMode,
     handleOpenDrawer,
     handleCloseDrawer,
-    handleCreateFromMultimedia,
+    handleOpenMultimediaDraft,
     handleEditProject,
+    discard,
+    handleConfirmDiscard,
+    handleCancelDiscard,
     formProps,
   } = useProjectDrawer({
     user,
-    users,
     project,
     loading: projectAddRequest.inProgress || projectUpdateRequest.inProgress,
     fetchProjectsData,
@@ -207,29 +209,21 @@ export const Projects = () => {
           </p>
         </div>
         <div className="flex w-full flex-wrap items-center gap-3 xl:w-auto">
-          {(user?.role === "admin" ||
-            (user?.role === "photographer" && user.odoo_id)) ? (
-            <div className="[&>div>button]:min-h-11 [&>div>button]:gap-2 [&>div>button]:rounded-full [&>div>button]:bg-[#010000] [&>div>button]:px-5 [&>div>button]:py-3 [&>div>button]:text-[#d8e4d6] [&>div>button]:focus-visible:outline-2 [&>div>button]:focus-visible:outline-offset-4 [&>div>button]:focus-visible:outline-[#010000] [&>div>button]:focus:ring-0 [&>div>div]:w-60 [&>div>div]:rounded-2xl [&>div>div]:border-[#010000]/20 [&>div>div]:bg-[#d8e4d6] [&_li>button]:min-h-11 [&_li>button]:text-[#010000] [&_li>button]:hover:bg-[#010000]/5 [&_li>button]:focus-visible:outline-2 [&_li>button]:focus-visible:-outline-offset-2 [&_li>button]:focus-visible:outline-[#010000]">
-              <DropdownButton
-                title={t("projects.create")}
-                options={[
-                  {
-                    label: t("projects.createFromScratch"),
-                    onClick: handleOpenDrawer,
-                  },
-                  {
-                    label: t("projects.createFromMultimedia"),
-                    onClick: () => setShowMultimediaModal(true),
-                  },
-                ]}
-              />
-            </div>
-          ) : (
-            <PillButton onClick={handleOpenDrawer}>
-              <PlusIcon className="size-4 shrink-0" aria-hidden="true" />
-              {t("projects.create")}
-            </PillButton>
-          )}
+          <div className="[&>div>button]:min-h-11 [&>div>button]:gap-2 [&>div>button]:rounded-full [&>div>button]:bg-[#010000] [&>div>button]:px-5 [&>div>button]:py-3 [&>div>button]:text-[#d8e4d6] [&>div>button]:focus-visible:outline-2 [&>div>button]:focus-visible:outline-offset-4 [&>div>button]:focus-visible:outline-[#010000] [&>div>button]:focus:ring-0 [&>div>div]:w-60 [&>div>div]:rounded-2xl [&>div>div]:border-[#010000]/20 [&>div>div]:bg-[#d8e4d6] [&_li>button]:min-h-11 [&_li>button]:text-[#010000] [&_li>button]:hover:bg-[#010000]/5 [&_li>button]:focus-visible:outline-2 [&_li>button]:focus-visible:-outline-offset-2 [&_li>button]:focus-visible:outline-[#010000]">
+            <DropdownButton
+              title={t("projects.create")}
+              options={[
+                {
+                  label: t("projects.createFromScratch"),
+                  onClick: handleOpenDrawer,
+                },
+                {
+                  label: t("projects.createFromMultimedia"),
+                  onClick: () => setShowMultimediaModal(true),
+                },
+              ]}
+            />
+          </div>
           <PillButton
             variant="outline"
             onClick={() => navigate("/projects-analytics")}
@@ -331,23 +325,32 @@ export const Projects = () => {
           />
         </Alert>
       )}
-      {user.folder_nas && (
-        <MultimediaUploadModal
-          isOpen={showMultimediaModal}
-          onClose={() => setShowMultimediaModal(false)}
-          userNasFolder={user.folder_nas ?? ""}
-          userId={user.id}
-          photographers={
-            user.role === "admin"
-              ? users.filter(
-                  (u) => u.role === "photographer" && u.folder_nas && u.odoo_id,
-                )
-              : undefined
-          }
-          onCreateProject={(analysis, folderPath, targetUserId) => {
+      {showMultimediaModal && (
+        <CreateFromMultimediaModal
+          user={user}
+          users={users}
+          onReady={(draft) => {
             setShowMultimediaModal(false);
-            handleCreateFromMultimedia(analysis, folderPath, targetUserId);
+            fetchProjectsData();
+            handleOpenMultimediaDraft(draft);
           }}
+          onClose={() => {
+            setShowMultimediaModal(false);
+            fetchProjectsData();
+          }}
+        />
+      )}
+      {discard.open && (
+        <Alert
+          title={t("projects.multimedia.discardDraftTitle")}
+          description={
+            discard.error
+              ? t("projects.multimedia.discardDraftFailed", { message: discard.error })
+              : t("projects.multimedia.discardDraftDescription")
+          }
+          onAccept={handleConfirmDiscard}
+          onCancel={handleCancelDiscard}
+          disabledConfirmButton={discard.working}
         />
       )}
     </div>
