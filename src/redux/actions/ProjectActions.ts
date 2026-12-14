@@ -220,7 +220,10 @@ const removeProjectStorageData = async (
     .select("storage_base_path")
     .eq("project_id", projectId)
     .not("storage_base_path", "is", null);
-  if (rowsError) throw rowsError;
+  // 42703 = undefined column: the storage_base_path migration is not applied yet,
+  // so no project can have Storage-backed rows. Never block the deletion for it.
+  const missingColumn = rowsError?.code === "42703";
+  if (rowsError && !missingColumn) throw rowsError;
 
   for (const row of rows ?? []) {
     const base = (row as { storage_base_path: string }).storage_base_path;
@@ -231,6 +234,7 @@ const removeProjectStorageData = async (
   }
 
   for (const prefix of prefixes) await removeStorageFolder(prefix);
+  if (missingColumn) return;
 
   const { error: deleteRowsError } = await supabase
     .from("project_photos")
