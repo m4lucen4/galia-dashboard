@@ -193,6 +193,7 @@ export const addMultimediaDraft = createAsyncThunk(
         showMap: false,
         projectCollaborators: [],
         nas_folder: null,
+        photo_storage: "storage",
       })
       .select("id")
       .single();

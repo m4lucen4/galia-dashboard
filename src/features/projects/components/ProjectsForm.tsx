@@ -23,6 +23,7 @@ import { NasFilesModal } from "./NasFilesModal";
 import { PhotoIcon, FolderOpenIcon } from "@heroicons/react/24/outline";
 import { useProjectsForm } from "../hooks/useProjectsForm";
 import { ProjectVideosSection } from "../videos/ProjectVideosSection";
+import { StoragePhotosSection } from "../storagePhotos/StoragePhotosSection";
 import { ProjectTranslationsEditor, type RegisterTranslationGuard } from "./ProjectTranslationsEditor";
 
 interface ProjectsFormProps {
@@ -35,6 +36,7 @@ interface ProjectsFormProps {
   projectId?: string;
   odooId?: string;
   registerTranslationGuard: RegisterTranslationGuard;
+  registerStoragePhotosGuard?: (guard: (() => boolean) | null) => void;
 }
 
 export const ProjectsForm: React.FC<ProjectsFormProps> = ({
@@ -47,6 +49,7 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
   projectId,
   odooId,
   registerTranslationGuard,
+  registerStoragePhotosGuard,
 }) => {
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
@@ -63,6 +66,7 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
     handleGallerySelect,
     handleRemoveImage,
     handleReorderImages,
+    removeImagesByUrls,
     handleProjectCollaboratorsChange,
   } = useProjectsForm({ initialData, user, onSubmit });
 
@@ -195,6 +199,16 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
               </div>
             </div>
           </fieldset>
+
+          {isEditMode && projectId && initialData?.photo_storage === "storage" && initialData.user && (
+            <StoragePhotosSection
+              key={projectId}
+              projectId={projectId}
+              ownerUid={initialData.user}
+              onPhotoRemoved={removeImagesByUrls}
+              registerCloseGuard={registerStoragePhotosGuard}
+            />
+          )}
 
           <ProjectVideosSection key={projectId ?? "new"} projectId={projectId} />
 

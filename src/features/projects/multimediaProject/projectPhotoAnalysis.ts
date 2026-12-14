@@ -70,10 +70,12 @@ export class AnalysisStartError extends Error {
 export async function startProjectPhotoAnalysis(
   projectId: string,
   fileStems: string[],
+  mode?: "add",
 ): Promise<string> {
+  // `mode: "add"` (S14) analyses only the new photos of an existing project.
   const { data, error } = await supabase.functions.invoke(
     "analyze-project-photos",
-    { body: { projectId, fileStems } },
+    { body: mode ? { projectId, fileStems, mode } : { projectId, fileStems } },
   );
 
   if (error) {
@@ -146,6 +148,7 @@ export function buildDraftPrefill({
     user: ownerUid,
     title,
     state: "draft",
+    photo_storage: "storage",
     description: result?.descripcion ?? "",
     keywords: result ? result.tags.join(", ") : "",
     weblink: web ?? "",

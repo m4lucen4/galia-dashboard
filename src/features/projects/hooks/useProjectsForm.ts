@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
 import {
   ProjectDataProps,
   ProjectImageData,
@@ -73,20 +73,32 @@ export const useProjectsForm = ({
     ),
   }));
   const [allImages, setAllImages] = useState<ImageItem[]>([]);
+  // URLs of Storage photos removed from the project (S14). The removal is already
+  // persisted, so a re-sync from a stale `initialData` must not bring them back.
+  const removedUrlsRef = useRef<{ projectId?: string; urls: Set<string> }>({
+    urls: new Set(),
+  });
 
   // Sync initialData prop changes to local state when editing different projects.
-  /* eslint-disable */
   useLayoutEffect(() => {
     if (initialData) {
+      if (removedUrlsRef.current.projectId !== initialData.id) {
+        removedUrlsRef.current = { projectId: initialData.id, urls: new Set() };
+      }
+      const removed = removedUrlsRef.current.urls;
+      const imageData = (initialData.image_data ?? []).filter(
+        (img) => !removed.has(img.url),
+      );
       setFormData({
         ...omitGenerationSettings(initialData),
+        image_data: imageData,
         projectCollaborators: ensureCollaboratorIds(
           initialData.projectCollaborators,
         ),
       });
 
-      if (initialData.image_data && initialData.image_data.length > 0) {
-        const existingImageItems: ImageItem[] = initialData.image_data.map(
+      if (imageData.length > 0) {
+        const existingImageItems: ImageItem[] = imageData.map(
           (img, index) => ({
             id: `existing-${index}`,
             type: "existing" as const,
@@ -100,7 +112,6 @@ export const useProjectsForm = ({
       }
     }
   }, [initialData]);
-  /* eslint-enable */
 
   const handleChange = (
     e: React.ChangeEvent<
@@ -184,6 +195,20 @@ export const useProjectsForm = ({
     }));
   };
 
+  /** A Storage photo was deleted: drop its entries from the image list and the form data. */
+  const removeImagesByUrls = (urls: string[]) => {
+    if (urls.length === 0) return;
+    const removed = removedUrlsRef.current;
+    urls.forEach((url) => removed.urls.add(url));
+    setAllImages((prev) =>
+      prev.filter((img) => !(img.type === "existing" && urls.includes(img.url))),
+    );
+    setFormData((prev) => ({
+      ...prev,
+      image_data: (prev.image_data ?? []).filter((img) => !urls.includes(img.url)),
+    }));
+  };
+
   const handleProjectCollaboratorsChange = (
     collaborators: ProjectCollaboratorsProps[],
   ) => {
@@ -218,6 +243,7 @@ export const useProjectsForm = ({
     handleGallerySelect,
     handleRemoveImage,
     handleReorderImages,
+    removeImagesByUrls,
     handleProjectCollaboratorsChange,
   };
 };

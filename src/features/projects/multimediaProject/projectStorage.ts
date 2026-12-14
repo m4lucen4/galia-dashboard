@@ -1,6 +1,7 @@
 import { supabase } from "@/helpers/supabase";
 import {
   PHOTO_VERSIONS,
+  type PhotoVersion,
   type ProcessedPhoto,
 } from "../multimediaPipeline";
 
@@ -87,4 +88,67 @@ export const uploadPhotoVersions = async (
       .catch(() => undefined);
     throw failed.error;
   }
+};
+
+/** Public URL of one version of a Storage project photo. */
+export const getProjectPhotoUrl = (
+  basePath: string,
+  version: PhotoVersion,
+  filename: string,
+): string =>
+  supabase.storage
+    .from(PROJECT_MEDIA_BUCKET)
+    .getPublicUrl(`${basePath}/${version}/${filename}`).data.publicUrl;
+
+/**
+ * Removes the four versions of one photo (`filename` includes `.jpg`) and
+ * verifies they are gone (a Storage RLS denial removes nothing without an error).
+ */
+export const removePhotoVersions = async (
+  basePath: string,
+  filename: string,
+): Promise<void> => {
+  const bucket = supabase.storage.from(PROJECT_MEDIA_BUCKET);
+  const { error } = await bucket.remove(
+    PHOTO_VERSIONS.map((version) => `${basePath}/${version}/${filename}`),
+  );
+  if (error) throw error;
+
+  for (const version of PHOTO_VERSIONS) {
+    const { data, error: listError } = await bucket.list(`${basePath}/${version}`, {
+      search: filename,
+      limit: 10,
+    });
+    if (listError) throw listError;
+    if ((data ?? []).some((entry) => entry.name === filename)) {
+      throw new Error(`No se pudo borrar ${version}/${filename}`);
+    }
+  }
+};
+
+/** NNN suffix of `{projectId}[-{odoo}]-NNN[.jpg]` (0 when it has none). */
+export const stemNumber = (name: string): number => {
+  const match = /-(\d+)(?:\.[A-Za-z0-9]+)?$/.exec(name);
+  return match ? Number(match[1]) : 0;
+};
+
+/** File names (with `.jpg`) stored in a project's `baja` folder, including photos not analysed yet. */
+export const listStoredPhotoFilenames = async (basePath: string): Promise<string[]> => {
+  const bucket = supabase.storage.from(PROJECT_MEDIA_BUCKET);
+  const names: string[] = [];
+  for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+    const { data, error } = await bucket.list(`${basePath}/baja`, {
+      limit: LIST_PAGE_SIZE,
+      offset,
+      sortBy: { column: "name", order: "asc" },
+    });
+    if (error) throw error;
+    const page = data ?? [];
+    for (const entry of page) {
+      // Folders come back without an id.
+      if ((entry as { id: string | null }).id !== null) names.push(entry.name);
+    }
+    if (page.length < LIST_PAGE_SIZE) break;
+  }
+  return names;
 };

@@ -636,6 +636,46 @@
       "discardDraftTitle": "Descartar el projecte?",
       "discardDraftDescription": "Si tanques sense desar, s'esborraran l'esborrany, les seves fotografies i l'anàlisi. Aquesta acció no es pot desfer.",
       "discardDraftFailed": "No s'ha pogut esborrar l'esborrany: {{message}}. Pots tornar-ho a provar."
+    },
+    "storagePhotos": {
+      "title": "Fotografies del projecte",
+      "help": "Fotografies desades al teu espai d'arxius. Pots afegir-ne més o treure les que ja no vulguis.",
+      "loading": "Carregant fotografies…",
+      "reload": "Reintenta",
+      "empty": "Aquest projecte encara no té fotografies analitzades.",
+      "noDescription": "Sense descripció",
+      "rating": {
+        "heroica": "Heroica",
+        "principal": "Principal",
+        "apoyo": "Suport"
+      },
+      "removeLabel": "Treu la foto {{name}}",
+      "removeTitle": "Vols treure aquesta foto?",
+      "removeDescription": "S'esborraran les 4 versions de {{name}}, la seva anàlisi i la seva aparició a les imatges del projecte. Aquesta acció no es pot desfer.",
+      "removing": "Traient…",
+      "dropTitle": "Arrossega aquí una carpeta o fotos, o selecciona-les",
+      "limits": "Màx. {{max}} fotos per projecte ({{perBatch}} per tanda) · JPG, PNG, WebP",
+      "add": "Afegeix fotos",
+      "locked": "Processant i pujant fotos. No tanquis el panell ni la pestanya fins que acabi.",
+      "busyClose": "Espera que acabi la pujada o l'esborrat de fotos abans de tancar.",
+      "analyzing": "Analitzant les fotos noves amb IA",
+      "analysisFailedHint": "Les fotos ja pujades es conserven. Pots reintentar l'anàlisi o treure les fotos pujades.",
+      "pending": "Fotos pujades pendents d'analitzar: {{count}}. No se'n poden afegir més fins que s'analitzin o es treguin.",
+      "analyzePending": "Analitza ara",
+      "discardPending": "Treu les fotos pujades",
+      "discarding": "Traient fotos…",
+      "errors": {
+        "load": "No s'han pogut carregar les fotografies del projecte.",
+        "totalLimit": "Aquest projecte té {{current}} fotos i en vols afegir {{adding}}: el total ({{total}}) superaria el màxim de {{max}}.",
+        "allFailed": "No s'ha pogut processar cap foto. Torna-ho a provar.",
+        "someFailed_one": "No s'ha pogut processar 1 foto; s'analitzaran les altres.",
+        "someFailed_other": "No s'han pogut processar {{count}} fotos; s'analitzaran les altres.",
+        "addFailed": "No s'han pogut afegir les fotos. Torna-ho a provar.",
+        "quota": "Has arribat al límit diari d'anàlisi amb IA. Les fotos ja estan pujades: torna-ho a provar més tard o treu-les.",
+        "tooManyServer": "El projecte superaria el màxim de {{max}} fotos.",
+        "discardPending": "No s'han pogut treure totes les fotos pujades. Torna-ho a provar.",
+        "remove": "No s'ha pogut treure la foto. Torna-ho a provar."
+      }
     }
   },
   "analytics": {

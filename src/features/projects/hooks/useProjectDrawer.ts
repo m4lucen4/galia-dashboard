@@ -32,6 +32,11 @@ export const useProjectDrawer = ({
   const registerTranslationGuard = useCallback((guard: (() => boolean) | null) => {
     translationGuard.current = guard;
   }, []);
+  // Registered by the Storage photo manager: blocks closing while it uploads or deletes.
+  const storagePhotosGuard = useRef<(() => boolean) | null>(null);
+  const registerStoragePhotosGuard = useCallback((guard: (() => boolean) | null) => {
+    storagePhotosGuard.current = guard;
+  }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   // Draft created by "Crear desde multimedia" and opened for editing in this
@@ -69,6 +74,7 @@ export const useProjectDrawer = ({
   const handleCloseDrawer = () => {
     if (discard.open) return;
     if (translationGuard.current && !translationGuard.current()) return;
+    if (storagePhotosGuard.current && !storagePhotosGuard.current()) return;
     if (multimediaDraft) {
       setDiscard({ open: true, working: false, error: null });
       return;
@@ -134,11 +140,13 @@ export const useProjectDrawer = ({
       showMap: project.showMap,
       projectCollaborators: project.projectCollaborators,
       nas_folder: project.nas_folder,
+      photo_storage: project.photo_storage,
     };
   };
 
   const handleProjectSubmit = (formData: CreateProjectProps) => {
     if (translationGuard.current && !translationGuard.current()) return;
+    if (storagePhotosGuard.current && !storagePhotosGuard.current()) return;
     const editingId = multimediaDraft?.id ?? project?.id;
     if (isEditMode && editingId) {
       const updateData = {
@@ -176,6 +184,7 @@ export const useProjectDrawer = ({
     handleCancelDiscard,
     formProps: {
       registerTranslationGuard,
+      registerStoragePhotosGuard,
       initialData: isEditMode ? getFormData() : undefined,
       onSubmit: handleProjectSubmit,
       loading,

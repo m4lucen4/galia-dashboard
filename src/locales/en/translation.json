@@ -635,6 +635,46 @@
       "discardDraftTitle": "Discard the project?",
       "discardDraftDescription": "If you close without saving, the draft, its photos and the analysis will be deleted. This cannot be undone.",
       "discardDraftFailed": "The draft could not be deleted: {{message}}. You can try again."
+    },
+    "storagePhotos": {
+      "title": "Project photos",
+      "help": "Photos stored in your file space. You can add more or remove the ones you no longer want.",
+      "loading": "Loading photos…",
+      "reload": "Retry",
+      "empty": "This project has no analysed photos yet.",
+      "noDescription": "No description",
+      "rating": {
+        "heroica": "Hero",
+        "principal": "Main",
+        "apoyo": "Supporting"
+      },
+      "removeLabel": "Remove photo {{name}}",
+      "removeTitle": "Remove this photo?",
+      "removeDescription": "The 4 versions of {{name}}, its analysis and its entry in the project images will be deleted. This action cannot be undone.",
+      "removing": "Removing…",
+      "dropTitle": "Drop a folder or photos here, or select them",
+      "limits": "Max. {{max}} photos per project ({{perBatch}} per batch) · JPG, PNG, WebP",
+      "add": "Add photos",
+      "locked": "Processing and uploading photos. Do not close the panel or the tab until it finishes.",
+      "busyClose": "Wait for the photo upload or deletion to finish before closing.",
+      "analyzing": "Analysing the new photos with AI",
+      "analysisFailedHint": "The photos already uploaded are kept. You can retry the analysis or remove the uploaded photos.",
+      "pending": "Uploaded photos waiting to be analysed: {{count}}. You cannot add more until they are analysed or removed.",
+      "analyzePending": "Analyse now",
+      "discardPending": "Remove uploaded photos",
+      "discarding": "Removing photos…",
+      "errors": {
+        "load": "The project photos could not be loaded.",
+        "totalLimit": "This project has {{current}} photos and you want to add {{adding}}: the total ({{total}}) would exceed the maximum of {{max}}.",
+        "allFailed": "No photo could be processed. Please try again.",
+        "someFailed_one": "1 photo could not be processed; the others will be analysed.",
+        "someFailed_other": "{{count}} photos could not be processed; the others will be analysed.",
+        "addFailed": "The photos could not be added. Please try again.",
+        "quota": "You have reached the daily AI analysis limit. The photos are already uploaded: try again later or remove them.",
+        "tooManyServer": "The project would exceed the maximum of {{max}} photos.",
+        "discardPending": "Not all uploaded photos could be removed. Please try again.",
+        "remove": "The photo could not be removed. Please try again."
+      }
     }
   },
   "analytics": {

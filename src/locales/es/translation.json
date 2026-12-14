@@ -638,6 +638,46 @@
       "discardDraftTitle": "¿Descartar el proyecto?",
       "discardDraftDescription": "Si cierras sin guardar, se borrarán el borrador, sus fotografías y el análisis. Esta acción no se puede deshacer.",
       "discardDraftFailed": "No se pudo borrar el borrador: {{message}}. Puedes volver a intentarlo."
+    },
+    "storagePhotos": {
+      "title": "Fotografías del proyecto",
+      "help": "Fotografías guardadas en tu espacio de archivos. Puedes añadir más o quitar las que ya no quieras.",
+      "loading": "Cargando fotografías…",
+      "reload": "Reintentar",
+      "empty": "Este proyecto todavía no tiene fotografías analizadas.",
+      "noDescription": "Sin descripción",
+      "rating": {
+        "heroica": "Heroica",
+        "principal": "Principal",
+        "apoyo": "Apoyo"
+      },
+      "removeLabel": "Quitar la foto {{name}}",
+      "removeTitle": "¿Quitar esta foto?",
+      "removeDescription": "Se borrarán las 4 versiones de {{name}}, su análisis y su aparición en las imágenes del proyecto. Esta acción no se puede deshacer.",
+      "removing": "Quitando…",
+      "dropTitle": "Arrastra aquí una carpeta o fotos, o selecciónalas",
+      "limits": "Máx. {{max}} fotos por proyecto ({{perBatch}} por tanda) · JPG, PNG, WebP",
+      "add": "Añadir fotos",
+      "locked": "Procesando y subiendo fotos. No cierres el panel ni la pestaña hasta que termine.",
+      "busyClose": "Espera a que termine la subida o el borrado de fotos antes de cerrar.",
+      "analyzing": "Analizando las fotos nuevas con IA",
+      "analysisFailedHint": "Las fotos ya subidas se conservan. Puedes reintentar el análisis o quitar las fotos subidas.",
+      "pending": "Fotos subidas pendientes de analizar: {{count}}. No se pueden añadir más hasta analizarlas o quitarlas.",
+      "analyzePending": "Analizar ahora",
+      "discardPending": "Quitar las fotos subidas",
+      "discarding": "Quitando fotos…",
+      "errors": {
+        "load": "No se pudieron cargar las fotografías del proyecto.",
+        "totalLimit": "Este proyecto tiene {{current}} fotos y quieres añadir {{adding}}: el total ({{total}}) superaría el máximo de {{max}}.",
+        "allFailed": "No se pudo procesar ninguna foto. Inténtalo de nuevo.",
+        "someFailed_one": "No se pudo procesar 1 foto; se analizarán las demás.",
+        "someFailed_other": "No se pudieron procesar {{count}} fotos; se analizarán las demás.",
+        "addFailed": "No se pudieron añadir las fotos. Inténtalo de nuevo.",
+        "quota": "Has alcanzado el límite diario de análisis con IA. Las fotos ya están subidas: vuelve a intentarlo más tarde o quítalas.",
+        "tooManyServer": "El proyecto superaría el máximo de {{max}} fotos.",
+        "discardPending": "No se pudieron quitar todas las fotos subidas. Inténtalo de nuevo.",
+        "remove": "No se pudo quitar la foto. Inténtalo de nuevo."
+      }
     }
   },
   "analytics": {
