@@ -4,7 +4,7 @@ Server-side Anthropic vision analysis of the `baja` images of a project created 
 
 | Piece | Path |
 |---|---|
-| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` (applied), then `supabase/migrations/20261215090000_project_photo_storage.sql` (`projects.photo_storage`, add mode; apply it **before** deploying the functions that send `mode`) |
+| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` (applied), then `supabase/migrations/20261214174739_project_photo_storage.sql` (`projects.photo_storage`, add mode; apply it **before** deploying the functions that send `mode`) |
 | Entry function | `supabase/functions/analyze-project-photos` |
 | Worker function | `supabase/functions/process-project-photo-analysis` |
 | Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store,-errors}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
@@ -183,7 +183,7 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 
 ## Deployment notes (not done here)
 
-- Apply both migrations in order (`20261214170429` is already applied in production; apply `20261215090000_project_photo_storage.sql` next), then deploy both functions. `start()` is recreated with a trailing `p_mode text default 'create'`; the entry only sends `p_mode` for `add`, so create calls also work against the pre-migration database.
+- Apply both migrations in order (`20261214170429` is already applied in production; apply `20261214174739_project_photo_storage.sql` next), then deploy both functions. `start()` is recreated with a trailing `p_mode text default 'create'`; the entry only sends `p_mode` for `add`, so create calls also work against the pre-migration database.
 - Deploy order for add mode: migration → functions → frontend. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
 - The entry refuses to enqueue (`503 analysis_not_ready`) unless `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret and an https `SUPABASE_URL` are set: provision them **before** exposing the feature.
