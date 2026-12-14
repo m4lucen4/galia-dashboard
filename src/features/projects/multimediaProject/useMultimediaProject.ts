@@ -13,7 +13,10 @@ import {
   readDirectoryEntry,
   looseFilesToFolderFiles,
   readPhotoMetadata,
+  runPipeline,
   selectFolderImages,
+  PhotoEtaTracker,
+  createAnalysisEtaEstimator,
   type FolderFile,
   type PhotoMetadata,
 } from "../multimediaPipeline";
@@ -97,6 +100,10 @@ export const useMultimediaProject = ({
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [progress, setProgress] = useState<AnalysisProgress | null>(null);
+  // Estimated time remaining (ms) of the processing/upload phase and of the AI
+  // batches; null while unknown (S17).
+  const [pipelineEtaMs, setPipelineEtaMs] = useState<number | null>(null);
+  const [analysisEtaMs, setAnalysisEtaMs] = useState<number | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   // False when starting again cannot help (e.g. the daily quota is used up).
   const [canRetryAnalysis, setCanRetryAnalysis] = useState(true);
@@ -205,6 +212,7 @@ export const useMultimediaProject = ({
 
       setPhase("analyzing");
       setProgress(null);
+      setAnalysisEtaMs(null);
       setAnalysisError(null);
       setCanRetryAnalysis(true);
 
@@ -232,6 +240,7 @@ export const useMultimediaProject = ({
         return;
       }
 
+      const estimateEta = createAnalysisEtaEstimator();
       let consecutiveFailures = 0;
       // Liveness: the worker bumps updated_at on every step. No change for
       // ANALYSIS_STALL_TIMEOUT_MS means a lost wake or a dead worker; the retry
@@ -244,6 +253,7 @@ export const useMultimediaProject = ({
           if (cancelled()) return;
           consecutiveFailures = 0;
           setProgress(job.progress);
+          setAnalysisEtaMs(estimateEta(job.progress));
           if (job.updated_at !== lastUpdatedAt) {
             lastUpdatedAt = job.updated_at;
             lastChangeAt = Date.now();
@@ -327,13 +337,17 @@ export const useMultimediaProject = ({
     stemsRef.current = [];
     if (unmountedRef.current) return;
     const basePath = getProjectStoragePath(target.uid, projectId);
-    const stems: string[] = [];
-    let failed = 0;
+    const eta = new PhotoEtaTracker(files.length);
+    setPipelineEtaMs(null);
 
-    for (const [index, { file }] of files.entries()) {
-      if (unmountedRef.current) return;
-      updateItem(index, { status: "processing" });
-      try {
+    // S17: one photo is processed at a time, the next one while the previous
+    // ones upload (≤ 3 at once). The stem depends on the ORIGINAL index only, so
+    // the order of completion never changes the file names.
+    const result = await runPipeline({
+      count: files.length,
+      isCancelled: () => unmountedRef.current,
+      prepare: async (index) => {
+        const { file } = files[index];
         // EXIF must be read from the original: re-encoding drops it.
         if (!metadataRef.current.year || !metadataRef.current.web) {
           const metadata = await readPhotoMetadata(file);
@@ -343,19 +357,30 @@ export const useMultimediaProject = ({
           };
         }
         const stem = buildFileStem(projectId, index, target.odoo_id);
-        const processed = await processPhoto(file, stem);
-        updateItem(index, { status: "uploading" });
-        await uploadPhotoVersions(basePath, stem, processed);
-        stems.push(stem);
-        updateItem(index, { status: "done" });
-      } catch (error) {
-        failed += 1;
-        updateItem(index, {
-          status: "error",
-          error: errorText(error, t("projects.multimedia.errors.fileFailed")),
-        });
-      }
-    }
+        return { stem, processed: await processPhoto(file, stem) };
+      },
+      upload: ({ stem, processed }) => uploadPhotoVersions(basePath, stem, processed),
+      onStatus: (index, status, error) => {
+        if (status === "done" || status === "error") {
+          const estimate = eta.record();
+          if (!unmountedRef.current) setPipelineEtaMs(estimate);
+        }
+        updateItem(
+          index,
+          status === "error"
+            ? {
+                status,
+                error: errorText(error, t("projects.multimedia.errors.fileFailed")),
+              }
+            : // Prepared and waiting for an upload slot reads as "waiting".
+              { status },
+        );
+      },
+    });
+    const stems = result.succeeded.map((index) =>
+      buildFileStem(projectId, index, target.odoo_id),
+    );
+    const failed = result.failed;
 
     if (unmountedRef.current) return;
     stemsRef.current = stems;
@@ -519,6 +544,8 @@ export const useMultimediaProject = ({
     items,
     skipped,
     progress,
+    pipelineEtaMs,
+    analysisEtaMs,
     analysisError,
     canRetryAnalysis,
     discardError,

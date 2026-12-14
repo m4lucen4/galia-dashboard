@@ -1,6 +1,8 @@
 // Image pipeline parameters, mirrored from the former Synology processor
-// (synology/photo_processor/config.json) so new projects keep the same output.
-// Spec: odd/tasks/multimedia-project-pipeline.md, S2, S3, S6.
+// (synology/photo_processor/config.json) so new projects keep the same output,
+// except `alta`, which is JPEG q90 instead of q95 (S17: much smaller uploads,
+// visually equivalent).
+// Spec: odd/tasks/multimedia-project-pipeline.md, S2, S3, S6, S17.
 
 export const MAX_FOLDER_IMAGES = 100;
 
@@ -14,7 +16,8 @@ export type PhotoVersion = "alta" | "baja" | "baja_ma" | "min";
 export const PHOTO_VERSIONS: PhotoVersion[] = ["alta", "baja", "baja_ma", "min"];
 
 export const PROCESSING = {
-  jpegQualityHigh: 0.95,
+  // `alta`: q90 (the Synology processor used q95; changed in S17 for upload speed).
+  jpegQualityHigh: 0.9,
   jpegQualityWeb: 0.8,
   jpegQualityMin: 0.4,
   webLongEdge: 2080,
@@ -40,4 +43,14 @@ export const WATERMARK = {
   marginPercent: 3,
   line1: "mocklab©",
   line2Prefix: "Ref: ",
+} as const;
+
+// Concurrency of the browser pipeline (S17). Photos are PROCESSED one at a time
+// (each one needs several full-size canvases), but the next photo is processed
+// while the previous ones upload. Memory stays bounded: at most one photo being
+// processed + `maxQueuedPhotos` processed and waiting + `maxConcurrentUploads`
+// uploading (each photo's 4 versions already upload in parallel).
+export const PIPELINE = {
+  maxConcurrentUploads: 3,
+  maxQueuedPhotos: 3,
 } as const;

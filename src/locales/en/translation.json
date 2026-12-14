@@ -585,7 +585,12 @@
       "skipped_other": "{{count}} files skipped (unsupported format)",
       "locked": "Processing and uploading images. Do not close this window or the tab until it finishes: it would interrupt the project creation.",
       "progressLabel": "Image progress",
-      "progress": "{{done}} of {{total}} images",
+      "pipeline": {
+        "working": "Processing and uploading {{done}}/{{total}}",
+        "eta": "~{{time}} remaining",
+        "etaSeconds": "{{value}} s",
+        "etaMinutes": "{{value}} min"
+      },
       "working": "Processing...",
       "status": {
         "pending": "Waiting",
@@ -619,9 +624,10 @@
         "title": "Analyzing images with AI",
         "hint": "It may take a few minutes. You can cancel to delete the project.",
         "photos": "{{processed}} of {{total}} photos",
+        "batch": "Analyzing with AI · batch {{current}} of {{total}}",
         "phase": {
           "queued": "Queued",
-          "photos": "Analyzing photos",
+          "photos": "Analyzing with AI",
           "tags": "Consolidating tags",
           "description": "Writing the description",
           "saving": "Saving results",

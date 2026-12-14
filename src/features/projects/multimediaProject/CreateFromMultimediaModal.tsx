@@ -14,7 +14,7 @@ import {
 import { PillButton } from "@/components/shared/ui/PillButton";
 import type { ProjectDataProps, UserDataProps } from "@/types";
 import { UserSearchSelector } from "../components/UserSearchSelector";
-import { MAX_FOLDER_IMAGES } from "../multimediaPipeline";
+import { MAX_FOLDER_IMAGES, useProgressLabels } from "../multimediaPipeline";
 import {
   useMultimediaProject,
   type PhotoItemStatus,
@@ -67,6 +67,7 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
     ? (users.find((entry) => entry.uid === selectedOwnerUid) ?? null)
     : user;
 
+  const { processingLabel, analysisLabel } = useProgressLabels();
   const project = useMultimediaProject({ owner, onReady, onFinished: onClose });
   const {
     phase,
@@ -259,11 +260,8 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                         value={processedCount}
                         aria-label={t("projects.multimedia.progressLabel")}
                       />
-                      <p className="font-mono text-xs text-amber-800">
-                        {t("projects.multimedia.progress", {
-                          done: processedCount,
-                          total: items.length,
-                        })}
+                      <p className="font-mono text-xs text-amber-800" role="status">
+                        {processingLabel(processedCount, items.length, project.pipelineEtaMs)}
                       </p>
                     </div>
                   )}
@@ -307,13 +305,7 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                           {t("projects.multimedia.analysis.title")}
                         </p>
                         <p className="mt-1 text-sm text-[#010000]/65">
-                          {t(`projects.multimedia.analysis.phase.${progress?.phase ?? "queued"}`)}
-                          {progress?.total
-                            ? ` · ${t("projects.multimedia.analysis.photos", {
-                                processed: progress.processed ?? 0,
-                                total: progress.total,
-                              })}`
-                            : ""}
+                          {analysisLabel(progress, project.analysisEtaMs)}
                         </p>
                         <p className="mt-1 text-xs text-[#010000]/55">
                           {t("projects.multimedia.analysis.hint")}

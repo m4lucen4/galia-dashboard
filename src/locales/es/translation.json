@@ -588,7 +588,12 @@
       "skipped_other": "{{count}} archivos omitidos (formato no admitido)",
       "locked": "Procesando y subiendo imágenes. No cierres esta ventana ni la pestaña hasta que termine: se interrumpiría la creación del proyecto.",
       "progressLabel": "Progreso de las imágenes",
-      "progress": "{{done}} de {{total}} imágenes",
+      "pipeline": {
+        "working": "Procesando y subiendo {{done}}/{{total}}",
+        "eta": "~{{time}} restantes",
+        "etaSeconds": "{{value}} s",
+        "etaMinutes": "{{value}} min"
+      },
       "working": "Procesando...",
       "status": {
         "pending": "En espera",
@@ -622,9 +627,10 @@
         "title": "Analizando las imágenes con IA",
         "hint": "Puede tardar unos minutos. Puedes cancelar para borrar el proyecto.",
         "photos": "{{processed}} de {{total}} fotos",
+        "batch": "Analizando con IA · lote {{current}} de {{total}}",
         "phase": {
           "queued": "En cola",
-          "photos": "Analizando las fotografías",
+          "photos": "Analizando con IA",
           "tags": "Consolidando las etiquetas",
           "description": "Redactando la descripción",
           "saving": "Guardando los resultados",

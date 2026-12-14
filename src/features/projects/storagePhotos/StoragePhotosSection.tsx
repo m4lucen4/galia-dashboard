@@ -8,7 +8,7 @@ import {
 import { Alert } from "@/components/shared/ui/Alert";
 import { PillButton } from "@/components/shared/ui/PillButton";
 import { projectLegendClassName, projectPanelClassName } from "../components/projectFormStyles";
-import { MAX_FOLDER_IMAGES } from "../multimediaPipeline";
+import { MAX_FOLDER_IMAGES, useProgressLabels } from "../multimediaPipeline";
 import { useStoragePhotos, type UploadItem } from "./useStoragePhotos";
 import type { PhotoRating, StoragePhoto } from "./storagePhotosService";
 
@@ -57,6 +57,7 @@ export const StoragePhotosSection: React.FC<StoragePhotosSectionProps> = ({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [toRemove, setToRemove] = useState<StoragePhoto | null>(null);
 
+  const { processingLabel, analysisLabel } = useProgressLabels();
   const { phase, items, progress } = manager;
   const dropEnabled =
     phase === "idle" && manager.loadState === "ready" && manager.pendingStems.length === 0;
@@ -230,7 +231,7 @@ export const StoragePhotosSection: React.FC<StoragePhotosSectionProps> = ({
       {phase === "working" && items.length > 0 && (
         <div className="space-y-3" role="status">
           <p className="text-sm font-medium">
-            {t("projects.multimedia.progress", { done: processedCount, total: items.length })}
+            {processingLabel(processedCount, items.length, manager.pipelineEtaMs)}
           </p>
           <progress
             className="h-2 w-full"
@@ -270,15 +271,7 @@ export const StoragePhotosSection: React.FC<StoragePhotosSectionProps> = ({
         <div className="space-y-2" role="status">
           <p className="text-sm font-medium">{t("projects.storagePhotos.analyzing")}</p>
           <p className="text-xs text-[#010000]/65">
-            {progress?.phase
-              ? t(`projects.multimedia.analysis.phase.${progress.phase}`)
-              : t("projects.multimedia.analysis.phase.queued")}
-            {progress?.total
-              ? ` · ${t("projects.multimedia.analysis.photos", {
-                  processed: progress.processed ?? 0,
-                  total: progress.total,
-                })}`
-              : ""}
+            {analysisLabel(progress, manager.analysisEtaMs)}
           </p>
         </div>
       )}

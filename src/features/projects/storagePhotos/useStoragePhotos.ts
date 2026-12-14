@@ -8,7 +8,10 @@ import {
   looseFilesToFolderFiles,
   processPhoto,
   readDirectoryEntry,
+  runPipeline,
   selectFolderImages,
+  PhotoEtaTracker,
+  createAnalysisEtaEstimator,
   type FolderFile,
 } from "../multimediaPipeline";
 import {
@@ -81,6 +84,9 @@ export const useStoragePhotos = ({
   const [skipped, setSkipped] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [progress, setProgress] = useState<AnalysisProgress | null>(null);
+  // Estimated time remaining (ms); null while unknown (S17).
+  const [pipelineEtaMs, setPipelineEtaMs] = useState<number | null>(null);
+  const [analysisEtaMs, setAnalysisEtaMs] = useState<number | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -176,6 +182,7 @@ export const useStoragePhotos = ({
 
       setPhase("analyzing");
       setProgress(null);
+      setAnalysisEtaMs(null);
       setAnalysisError(null);
 
       const fail = (message: string) => {
@@ -203,6 +210,7 @@ export const useStoragePhotos = ({
         return;
       }
 
+      const estimateEta = createAnalysisEtaEstimator();
       let consecutiveFailures = 0;
       // Same liveness rule as the creation flow: no updated_at change for
       // ANALYSIS_STALL_TIMEOUT_MS means a lost wake; retrying re-wakes the job.
@@ -214,6 +222,7 @@ export const useStoragePhotos = ({
           if (cancelled()) return;
           consecutiveFailures = 0;
           setProgress(job.progress);
+          setAnalysisEtaMs(estimateEta(job.progress));
           if (job.updated_at !== lastUpdatedAt) {
             lastUpdatedAt = job.updated_at;
             lastChangeAt = Date.now();
@@ -300,24 +309,39 @@ export const useStoragePhotos = ({
         const odooId = await fetchOwnerOdooId(ownerUid);
 
         setItems(images.map(({ relativePath }) => ({ path: relativePath, status: "pending" })));
-        const stems: string[] = [];
-        for (const [index, { file }] of images.entries()) {
-          if (unmountedRef.current) return;
-          updateItem(index, { status: "processing" });
-          try {
+        const eta = new PhotoEtaTracker(images.length);
+        setPipelineEtaMs(null);
+
+        // S17: one photo is processed at a time, the next one while the previous
+        // ones upload (≤ 3 at once). The stem depends on the ORIGINAL index only.
+        const result = await runPipeline({
+          count: images.length,
+          isCancelled: () => unmountedRef.current,
+          prepare: async (index) => {
             const stem = buildFileStem(projectId, highest + index, odooId);
-            const processed = await processPhoto(file, stem);
-            updateItem(index, { status: "uploading" });
-            await uploadPhotoVersions(basePath, stem, processed);
-            stems.push(stem);
-            updateItem(index, { status: "done" });
-          } catch (error) {
-            updateItem(index, {
-              status: "error",
-              error: errorText(error, t("projects.multimedia.errors.fileFailed")),
-            });
-          }
-        }
+            return { stem, processed: await processPhoto(images[index].file, stem) };
+          },
+          upload: ({ stem, processed }) => uploadPhotoVersions(basePath, stem, processed),
+          onStatus: (index, status, error) => {
+            if (status === "done" || status === "error") {
+              const estimate = eta.record();
+              if (!unmountedRef.current) setPipelineEtaMs(estimate);
+            }
+            updateItem(
+              index,
+              status === "error"
+                ? {
+                    status,
+                    error: errorText(error, t("projects.multimedia.errors.fileFailed")),
+                  }
+                : // Prepared and waiting for an upload slot reads as "waiting".
+                  { status },
+            );
+          },
+        });
+        const stems = result.succeeded.map((index) =>
+          buildFileStem(projectId, highest + index, odooId),
+        );
 
         if (unmountedRef.current) return;
         if (stems.length === 0) {
@@ -456,6 +480,8 @@ export const useStoragePhotos = ({
     skipped,
     notice,
     progress,
+    pipelineEtaMs,
+    analysisEtaMs,
     analysisError,
     pendingStems,
     removing,

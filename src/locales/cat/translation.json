@@ -586,7 +586,12 @@
       "skipped_other": "{{count}} arxius omesos (format no admès)",
       "locked": "Processant i pujant imatges. No tanquis aquesta finestra ni la pestanya fins que acabi: s'interrompria la creació del projecte.",
       "progressLabel": "Progrés de les imatges",
-      "progress": "{{done}} de {{total}} imatges",
+      "pipeline": {
+        "working": "Processant i pujant {{done}}/{{total}}",
+        "eta": "~{{time}} restants",
+        "etaSeconds": "{{value}} s",
+        "etaMinutes": "{{value}} min"
+      },
       "working": "Processant...",
       "status": {
         "pending": "En espera",
@@ -620,9 +625,10 @@
         "title": "Analitzant les imatges amb IA",
         "hint": "Pot trigar uns minuts. Pots cancel·lar per esborrar el projecte.",
         "photos": "{{processed}} de {{total}} fotos",
+        "batch": "Analitzant amb IA · lot {{current}} de {{total}}",
         "phase": {
           "queued": "En cua",
-          "photos": "Analitzant les fotografies",
+          "photos": "Analitzant amb IA",
           "tags": "Consolidant les etiquetes",
           "description": "Redactant la descripció",
           "saving": "Desant els resultats",
