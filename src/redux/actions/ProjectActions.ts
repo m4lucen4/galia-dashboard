@@ -557,6 +557,23 @@ export const updateProjectDraft = createAsyncThunk(
   },
 );
 
+const PROJECTS_IMAGES_PUBLIC_PREFIX = "/storage/v1/object/public/projects-images/";
+
+/** Object path inside `projects-images` for its public URLs; null for any other URL. */
+const projectsImagesPath = (url: unknown): string | null => {
+  if (typeof url !== "string") return null;
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  const index = pathname.indexOf(PROJECTS_IMAGES_PUBLIC_PREFIX);
+  if (index === -1) return null;
+  const path = decodeURIComponent(pathname.slice(index + PROJECTS_IMAGES_PUBLIC_PREFIX.length));
+  return path.length > 0 ? path : null;
+};
+
 export const deleteProject = createAsyncThunk(
   "projects/deleteProject",
   async (projectId: string, { rejectWithValue }) => {
@@ -608,10 +625,10 @@ export const deleteProject = createAsyncThunk(
 
       if (project?.image_data && Array.isArray(project.image_data)) {
         for (const imageInfo of project.image_data) {
-          if (imageInfo.url) {
-            const urlParts = imageInfo.url.split("/");
-            const fileName = urlParts.slice(-2).join("/");
-
+          // Only images uploaded to this project's bucket are deleted. Library
+          // images (user-media) and any other URL are references, never removed.
+          const fileName = projectsImagesPath(imageInfo?.url);
+          if (fileName) {
             const { error: deleteImageError } = await supabase.storage
               .from("projects-images")
               .remove([fileName]);
