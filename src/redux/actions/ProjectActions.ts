@@ -562,16 +562,15 @@ const PROJECTS_IMAGES_PUBLIC_PREFIX = "/storage/v1/object/public/projects-images
 /** Object path inside `projects-images` for its public URLs; null for any other URL. */
 const projectsImagesPath = (url: unknown): string | null => {
   if (typeof url !== "string") return null;
-  let pathname: string;
   try {
-    pathname = new URL(url).pathname;
+    const { pathname } = new URL(url);
+    if (!pathname.startsWith(PROJECTS_IMAGES_PUBLIC_PREFIX)) return null;
+    const path = decodeURIComponent(pathname.slice(PROJECTS_IMAGES_PUBLIC_PREFIX.length));
+    return path.length > 0 ? path : null;
   } catch {
+    // Unparseable URL or malformed percent-escape: never delete, never abort.
     return null;
   }
-  const index = pathname.indexOf(PROJECTS_IMAGES_PUBLIC_PREFIX);
-  if (index === -1) return null;
-  const path = decodeURIComponent(pathname.slice(index + PROJECTS_IMAGES_PUBLIC_PREFIX.length));
-  return path.length > 0 ? path : null;
 };
 
 export const deleteProject = createAsyncThunk(
