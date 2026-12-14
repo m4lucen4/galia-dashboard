@@ -7,7 +7,8 @@ export interface ArchivePhoto {
   filename: string;
   description: string | null;
   rating: number | null;
-  nas_base_path: string;
+  nas_base_path: string | null;
+  storage_base_path?: string | null;
   project_id: number;
   created_at: string;
   project_title: string;
@@ -51,12 +52,16 @@ export interface TagCategories {
 
 export const PAGE_SIZE = 16;
 
+// Photos stored on the NAS or in Supabase Storage (user-media).
+const ARCHIVE_SOURCE_FILTER =
+  "nas_base_path.not.is.null,storage_base_path.not.is.null";
+
 function buildQuery(filters: ArchiveFilters, from: number, to: number) {
   let query = supabase
     .from("project_photos")
     .select(
       `
-      id, filename, description, rating, nas_base_path, project_id, created_at,
+      id, filename, description, rating, nas_base_path, storage_base_path, project_id, created_at,
       iluminacion, tipo_plano, atmosfera_mood, materiales_visibles, elementos_arquitectonicos,
       projects!inner(
         title, category, year, user, projectCollaborators,
@@ -64,7 +69,7 @@ function buildQuery(filters: ArchiveFilters, from: number, to: number) {
       )
     `,
     )
-    .not("nas_base_path", "is", null)
+    .or(ARCHIVE_SOURCE_FILTER)
     .order("id", { ascending: false })
     .range(from, to);
 
@@ -108,7 +113,8 @@ function mapRow(row: any): ArchivePhoto {
     filename: row.filename,
     description: row.description ?? null,
     rating: row.rating ?? null,
-    nas_base_path: row.nas_base_path,
+    nas_base_path: row.nas_base_path ?? null,
+    storage_base_path: row.storage_base_path ?? null,
     project_id: row.project_id,
     created_at: row.created_at,
     project_title: row.projects?.title ?? "",
@@ -149,7 +155,7 @@ export const fetchArchiveTagCategories = createAsyncThunk(
       .select(
         "iluminacion, tipo_plano, atmosfera_mood, materiales_visibles, elementos_arquitectonicos",
       )
-      .not("nas_base_path", "is", null)
+      .or(ARCHIVE_SOURCE_FILTER)
       .limit(2000);
     if (error) return rejectWithValue({ message: error.message });
 
@@ -183,7 +189,7 @@ export const fetchArchiveAuthors = createAsyncThunk(
         )
       `,
       )
-      .not("nas_base_path", "is", null)
+      .or(ARCHIVE_SOURCE_FILTER)
       .limit(2000);
     if (error) return rejectWithValue({ message: error.message });
     const seen = new Set<string>();

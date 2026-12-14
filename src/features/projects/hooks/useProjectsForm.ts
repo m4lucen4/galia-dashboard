@@ -1,4 +1,5 @@
-import { useState, useLayoutEffect } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ProjectDataProps,
   ProjectImageData,
@@ -72,21 +73,37 @@ export const useProjectsForm = ({
       initialData?.projectCollaborators,
     ),
   }));
+  const { t } = useTranslation();
+  // Shown under the title when a submit is attempted with a blank title (a draft
+  // from loose images starts without one, S16).
+  const [titleError, setTitleError] = useState<string | undefined>();
   const [allImages, setAllImages] = useState<ImageItem[]>([]);
+  // URLs of Storage photos removed from the project (S14). The removal is already
+  // persisted, so a re-sync from a stale `initialData` must not bring them back.
+  const removedUrlsRef = useRef<{ projectId?: string; urls: Set<string> }>({
+    urls: new Set(),
+  });
 
   // Sync initialData prop changes to local state when editing different projects.
-  /* eslint-disable */
   useLayoutEffect(() => {
     if (initialData) {
+      if (removedUrlsRef.current.projectId !== initialData.id) {
+        removedUrlsRef.current = { projectId: initialData.id, urls: new Set() };
+      }
+      const removed = removedUrlsRef.current.urls;
+      const imageData = (initialData.image_data ?? []).filter(
+        (img) => !removed.has(img.url),
+      );
       setFormData({
         ...omitGenerationSettings(initialData),
+        image_data: imageData,
         projectCollaborators: ensureCollaboratorIds(
           initialData.projectCollaborators,
         ),
       });
 
-      if (initialData.image_data && initialData.image_data.length > 0) {
-        const existingImageItems: ImageItem[] = initialData.image_data.map(
+      if (imageData.length > 0) {
+        const existingImageItems: ImageItem[] = imageData.map(
           (img, index) => ({
             id: `existing-${index}`,
             type: "existing" as const,
@@ -100,7 +117,6 @@ export const useProjectsForm = ({
       }
     }
   }, [initialData]);
-  /* eslint-enable */
 
   const handleChange = (
     e: React.ChangeEvent<
@@ -113,6 +129,7 @@ export const useProjectsForm = ({
       const { checked } = e.target as HTMLInputElement;
       setFormData((prev) => ({ ...prev, [name]: checked }));
     } else {
+      if (name === "title") setTitleError(undefined);
       setFormData((prev) => ({ ...prev, [name]: value }));
     }
   };
@@ -184,6 +201,20 @@ export const useProjectsForm = ({
     }));
   };
 
+  /** A Storage photo was deleted: drop its entries from the image list and the form data. */
+  const removeImagesByUrls = (urls: string[]) => {
+    if (urls.length === 0) return;
+    const removed = removedUrlsRef.current;
+    urls.forEach((url) => removed.urls.add(url));
+    setAllImages((prev) =>
+      prev.filter((img) => !(img.type === "existing" && urls.includes(img.url))),
+    );
+    setFormData((prev) => ({
+      ...prev,
+      image_data: (prev.image_data ?? []).filter((img) => !urls.includes(img.url)),
+    }));
+  };
+
   const handleProjectCollaboratorsChange = (
     collaborators: ProjectCollaboratorsProps[],
   ) => {
@@ -193,12 +224,21 @@ export const useProjectsForm = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    // `required` on the input already blocks '', this also covers whitespace only.
+    if (!formData.title?.trim()) {
+      setTitleError(t("projects.titleRequired"));
+      const field = (e.currentTarget as HTMLFormElement).elements.namedItem("title");
+      if (field instanceof HTMLElement) field.focus();
+      return;
+    }
+
     const normalizedWeblink = formData.weblink
       ? normalizeUrl(formData.weblink)
       : "";
 
     const updatedFormData = {
       ...omitGenerationSettings(formData),
+      title: formData.title.trim(),
       weblink: normalizedWeblink,
       image_data: [...(formData.image_data || [])],
     };
@@ -213,11 +253,13 @@ export const useProjectsForm = ({
     setFormData,
     allImages,
     totalImagesCount,
+    titleError,
     handleChange,
     handleSubmit,
     handleGallerySelect,
     handleRemoveImage,
     handleReorderImages,
+    removeImagesByUrls,
     handleProjectCollaboratorsChange,
   };
 };

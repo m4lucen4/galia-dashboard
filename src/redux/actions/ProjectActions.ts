@@ -2,9 +2,14 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import { ProjectDataProps, SupabaseError, ProjectImageData } from "../../types";
 import { supabase } from "../../helpers/supabase";
 import type { RootState } from "../store";
+import i18n from "../../i18n";
 import { invokeGeneration, safeGenerationIssue } from "@/features/projects/services/publicationGeneration";
 import type { GenerationRequest } from "@/features/projects/types/publicationGeneration";
 import { removeAllProjectVideoObjects } from "@/features/projects/videos/projectVideosService";
+import {
+  getProjectStoragePath,
+  removeStorageFolder,
+} from "@/features/projects/multimediaProject/projectStorage";
 
 // Maximum number of images a project can hold (task odd/tasks/social-video-publishing.md, S11).
 export const MAX_PROJECT_IMAGES = 20;
@@ -32,7 +37,7 @@ export type CreateProjectProps = Omit<
 
 export const addProject = createAsyncThunk(
   "projects/addProject",
-  async (projectData: CreateProjectProps, { rejectWithValue, getState }) => {
+  async (projectData: CreateProjectProps, { rejectWithValue }) => {
     try {
       const { data: newProject, error } = await supabase
         .from("projects")
@@ -50,6 +55,9 @@ export const addProject = createAsyncThunk(
           showMap: projectData.showMap,
           projectCollaborators: projectData.projectCollaborators,
           nas_folder: projectData.nas_folder ?? null,
+          // S15: "from scratch" is the same for every role and never touches the
+          // NAS: the project only manages publication images (no photo manager).
+          photo_storage: "none",
         })
         .select()
         .single();
@@ -115,41 +123,6 @@ export const addProject = createAsyncThunk(
         }
       }
 
-      // Create Synology folder for photographer users (non-blocking)
-      // Skip when project comes from the multimedia pipeline — folder already
-      // exists in the NAS and will be renamed after this action resolves.
-      const currentUser = (getState() as RootState).auth.user;
-      if (
-        !projectData.nas_folder &&
-        currentUser?.role === "photographer" &&
-        currentUser.folder_nas &&
-        newProject.id
-      ) {
-        const initials = getInitials(
-          currentUser.first_name,
-          currentUser.last_name,
-        );
-        const folderName = currentUser.odoo_id
-          ? `${newProject.id}-${currentUser.odoo_id}-${initials}`
-          : `${newProject.id}-${initials}`;
-        const synologyFunctionUrl = import.meta.env
-          .VITE_SUPABASE_FUNCTION_SYNOLOGY_CREATE_FOLDER;
-
-        fetch(synologyFunctionUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({
-            folderName,
-            emailPrefix: currentUser.folder_nas,
-          }),
-        }).catch((err) => {
-          console.error("Error creating Synology folder:", err);
-        });
-      }
-
       return {
         project: newProject,
         message: "Project created successfully",
@@ -163,6 +136,111 @@ export const addProject = createAsyncThunk(
         status: 500,
       };
       return rejectWithValue(appError);
+    }
+  },
+);
+
+// Draft created by "Crear desde multimedia" (spec S4): the project id is needed
+// before uploading, because Storage cannot rename folders. The title may be ''
+// (loose images, S16): the form requires one before the draft is saved.
+export const addMultimediaDraft = createAsyncThunk(
+  "projects/addMultimediaDraft",
+  async (
+    { title, ownerUid }: { title: string; ownerUid: string },
+    { rejectWithValue },
+  ) => {
+    const { data, error } = await supabase
+      .from("projects")
+      .insert({
+        title,
+        state: "draft",
+        description: "",
+        keywords: "",
+        user: ownerUid,
+        image_data: [],
+        showMap: false,
+        projectCollaborators: [],
+        nas_folder: null,
+        photo_storage: "storage",
+      })
+      .select("id")
+      .single();
+
+    if (error || !data) {
+      return rejectWithValue({
+        message: `Error while creating project: ${error?.message ?? "no data"}`,
+        status: error?.code,
+      });
+    }
+    return { projectId: String(data.id) };
+  },
+);
+
+// Removes the Storage folder and photo rows of a Storage-backed project.
+// `ownerUid` is always `projects.user`, also when an admin acts on their behalf.
+const removeProjectStorageData = async (
+  projectId: string,
+  ownerUid: string,
+): Promise<void> => {
+  const conventionPath = getProjectStoragePath(ownerUid, projectId);
+  const prefixes = new Set([conventionPath]);
+
+  const { data: rows, error: rowsError } = await supabase
+    .from("project_photos")
+    .select("storage_base_path")
+    .eq("project_id", projectId)
+    .not("storage_base_path", "is", null);
+  // 42703 = undefined column: the storage_base_path migration is not applied yet,
+  // so no project can have Storage-backed rows. Never block the deletion for it.
+  const missingColumn = rowsError?.code === "42703";
+  if (rowsError && !missingColumn) throw rowsError;
+
+  for (const row of rows ?? []) {
+    const base = (row as { storage_base_path: string }).storage_base_path;
+    // Never remove anything outside this project's own folder.
+    if (base === conventionPath || base.startsWith(`${conventionPath}/`)) {
+      prefixes.add(base);
+    }
+  }
+
+  for (const prefix of prefixes) await removeStorageFolder(prefix);
+  if (missingColumn) return;
+
+  const { error: deleteRowsError } = await supabase
+    .from("project_photos")
+    .delete()
+    .eq("project_id", projectId)
+    .not("storage_base_path", "is", null);
+  if (deleteRowsError) throw deleteRowsError;
+};
+
+// S11: cancelling a draft deletes the project, its project_photos rows and every
+// Storage object under {ownerUid}/proyectos/{projectId}. The project row goes last
+// so a failed cleanup can be retried.
+export const discardMultimediaDraft = createAsyncThunk(
+  "projects/discardMultimediaDraft",
+  async (
+    { projectId, ownerUid }: { projectId: string; ownerUid: string },
+    { rejectWithValue },
+  ) => {
+    try {
+      await removeProjectStorageData(projectId, ownerUid);
+      await removeAllProjectVideoObjects(projectId);
+
+      const { error } = await supabase
+        .from("projects")
+        .delete()
+        .eq("id", projectId);
+      if (error) throw error;
+
+      return { projectId };
+    } catch (error: unknown) {
+      // The raw Supabase / Storage text is not shown to the user.
+      console.error("Error discarding draft project:", error);
+      return rejectWithValue({
+        message: i18n.t("projects.multimedia.errors.discard"),
+        status: 500,
+      });
     }
   },
 );
@@ -479,13 +557,29 @@ export const updateProjectDraft = createAsyncThunk(
   },
 );
 
+const PROJECTS_IMAGES_PUBLIC_PREFIX = "/storage/v1/object/public/projects-images/";
+
+/** Object path inside `projects-images` for its public URLs; null for any other URL. */
+const projectsImagesPath = (url: unknown): string | null => {
+  if (typeof url !== "string") return null;
+  try {
+    const { pathname } = new URL(url);
+    if (!pathname.startsWith(PROJECTS_IMAGES_PUBLIC_PREFIX)) return null;
+    const path = decodeURIComponent(pathname.slice(PROJECTS_IMAGES_PUBLIC_PREFIX.length));
+    return path.length > 0 ? path : null;
+  } catch {
+    // Unparseable URL or malformed percent-escape: never delete, never abort.
+    return null;
+  }
+};
+
 export const deleteProject = createAsyncThunk(
   "projects/deleteProject",
   async (projectId: string, { rejectWithValue }) => {
     try {
       const { data: project, error: fetchError } = await supabase
         .from("projects")
-        .select("image_data")
+        .select("image_data, user")
         .eq("id", projectId)
         .single();
 
@@ -511,12 +605,29 @@ export const deleteProject = createAsyncThunk(
         });
       }
 
+      // Projects created from multimedia keep their photos in user-media
+      // ({owner uid}/proyectos/{id}). Same rule: a failure keeps the project intact.
+      if (project?.user) {
+        try {
+          await removeProjectStorageData(projectId, project.user as string);
+        } catch (storageCleanupError) {
+          const detail =
+            storageCleanupError instanceof Error
+              ? storageCleanupError.message
+              : "unknown error";
+          return rejectWithValue({
+            message: `Error deleting project photos: ${detail}`,
+            status: 500,
+          });
+        }
+      }
+
       if (project?.image_data && Array.isArray(project.image_data)) {
         for (const imageInfo of project.image_data) {
-          if (imageInfo.url) {
-            const urlParts = imageInfo.url.split("/");
-            const fileName = urlParts.slice(-2).join("/");
-
+          // Only images uploaded to this project's bucket are deleted. Library
+          // images (user-media) and any other URL are references, never removed.
+          const fileName = projectsImagesPath(imageInfo?.url);
+          if (fileName) {
             const { error: deleteImageError } = await supabase.storage
               .from("projects-images")
               .remove([fileName]);

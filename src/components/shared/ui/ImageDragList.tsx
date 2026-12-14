@@ -29,11 +29,13 @@ export interface ImageItem {
 interface SortableImageItemProps {
   image: ImageItem;
   onRemove: (id: string) => void;
+  overlay?: React.ReactNode;
 }
 
 const SortableImageItem: React.FC<SortableImageItemProps> = ({
   image,
   onRemove,
+  overlay,
 }) => {
   const {
     attributes,
@@ -63,6 +65,9 @@ const SortableImageItem: React.FC<SortableImageItemProps> = ({
         alt={`Image ${image.id}`}
         className="h-24 w-full object-cover rounded-md border-2 border-gray-200 hover:border-gray-300 transition-colors"
       />
+      {overlay && (
+        <div className="pointer-events-none absolute top-1 left-1 z-10">{overlay}</div>
+      )}
       <button
         type="button"
         onClick={(e) => {
@@ -88,6 +93,8 @@ interface ImageDragListProps {
   onReorder: (images: ImageItem[]) => void;
   onRemove: (id: string) => void;
   maxImages?: number;
+  /** Optional per-image badge drawn over the thumbnail's top-left corner. */
+  renderOverlay?: (image: ImageItem) => React.ReactNode;
 }
 
 export const ImageDragList: React.FC<ImageDragListProps> = ({
@@ -95,6 +102,7 @@ export const ImageDragList: React.FC<ImageDragListProps> = ({
   onReorder,
   onRemove,
   maxImages = 10,
+  renderOverlay,
 }) => {
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -147,6 +155,7 @@ export const ImageDragList: React.FC<ImageDragListProps> = ({
                 key={image.id}
                 image={image}
                 onRemove={onRemove}
+                overlay={renderOverlay?.(image)}
               />
             ))}
           </div>

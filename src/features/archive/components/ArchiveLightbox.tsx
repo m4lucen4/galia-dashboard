@@ -6,7 +6,7 @@ import {
   ChevronRightIcon,
 } from "@heroicons/react/24/outline";
 import type { ArchivePhoto } from "../../../redux/actions/ArchiveActions";
-import { photoUrl } from "./ArchiveCard";
+import { archivePhotoUrl } from "../../../helpers/archivePhotoUrl";
 
 interface ArchiveLightboxProps {
   photo: ArchivePhoto | null;
@@ -85,7 +85,7 @@ export function ArchiveLightbox({
             {photo && (
               <LightboxImage
                 key={photo.id}
-                src={photoUrl(photo, token)}
+                src={archivePhotoUrl(photo, token)}
                 alt={photo.filename}
               />
             )}

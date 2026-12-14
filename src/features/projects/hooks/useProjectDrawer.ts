@@ -1,39 +1,28 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppDispatch } from "../../../redux/hooks";
 import {
-  addProject,
-  MAX_PROJECT_IMAGES,
   type CreateProjectProps,
+  addProject,
+  discardMultimediaDraft,
   updateProject,
 } from "../../../redux/actions/ProjectActions";
 import { clearSelectedProject } from "../../../redux/slices/ProjectSlice";
-import {
-  nasRenameFolder,
-  nasRestructure,
-} from "../../../redux/actions/NasActions";
-import { addProjectPhotos } from "../../../redux/actions/ProjectPhotoActions";
-import {
-  getProjectNasBaseFolderForUser,
-  getProjectNasFileFolder,
-} from "../../../helpers/nasPaths";
-import type {
-  ProjectDataProps,
-  ProjectImageData,
-  UserDataProps,
-} from "../../../types";
-import type { FotoTag, ProcessorAnalysis } from "./usePhotoProcessor";
+import { getProjectNasFileFolder } from "../../../helpers/nasPaths";
+import type { ProjectDataProps, UserDataProps } from "../../../types";
 
 type UseProjectDrawerProps = {
   user: UserDataProps | null;
-  users: UserDataProps[];
   project: ProjectDataProps | null;
   loading: boolean;
   fetchProjectsData: () => void;
 };
 
+type DiscardState = { open: boolean; working: boolean; error: string | null };
+
+const NO_DISCARD: DiscardState = { open: false, working: false, error: null };
+
 export const useProjectDrawer = ({
   user,
-  users,
   project,
   loading,
   fetchProjectsData,
@@ -43,91 +32,97 @@ export const useProjectDrawer = ({
   const registerTranslationGuard = useCallback((guard: (() => boolean) | null) => {
     translationGuard.current = guard;
   }, []);
+  // Registered by the Storage photo manager: blocks closing while it uploads or deletes.
+  const storagePhotosGuard = useRef<(() => boolean) | null>(null);
+  const registerStoragePhotosGuard = useCallback((guard: (() => boolean) | null) => {
+    storagePhotosGuard.current = guard;
+  }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
-  const [multimediaPreFill, setMultimediaPreFill] =
+  // Draft created by "Crear desde multimedia" and opened for editing in this
+  // session. While set, closing the drawer without saving deletes it (S11).
+  const [multimediaDraft, setMultimediaDraft] =
     useState<ProjectDataProps | null>(null);
-  const [pendingFotoTags, setPendingFotoTags] = useState<FotoTag[] | null>(
-    null,
-  );
-  const [multimediaMinFolder, setMultimediaMinFolder] = useState<string | null>(
-    null,
-  );
-  const [multimediaTargetUser, setMultimediaTargetUser] =
-    useState<UserDataProps | null>(null);
+
+  // Reloading or leaving the page with an unsaved multimedia draft open would
+  // leave an orphan draft behind (S11).
+  useEffect(() => {
+    if (!multimediaDraft) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [multimediaDraft]);
+  const [discard, setDiscard] = useState<DiscardState>(NO_DISCARD);
 
   const handleOpenDrawer = () => {
     setIsEditMode(false);
-    setMultimediaPreFill(null);
-    setPendingFotoTags(null);
-    setMultimediaMinFolder(null);
+    setMultimediaDraft(null);
     setDrawerOpen(true);
   };
 
-  const handleCloseDrawer = () => {
-    if (translationGuard.current && !translationGuard.current()) return;
+  const closeDrawer = () => {
     setDrawerOpen(false);
-    setMultimediaPreFill(null);
-    setPendingFotoTags(null);
-    setMultimediaMinFolder(null);
-    setMultimediaTargetUser(null);
+    setMultimediaDraft(null);
+    setDiscard(NO_DISCARD);
     // Independent language saves do not submit the original project form.
     if (isEditMode) fetchProjectsData();
   };
 
-  const handleCreateFromMultimedia = (
-    analysis: ProcessorAnalysis,
-    folderPath: string,
-    targetUserId?: string,
-  ) => {
-    const targetUser = targetUserId
-      ? (users.find((user) => user.uid === targetUserId) ?? null)
-      : null;
-    setMultimediaTargetUser(targetUser);
+  const handleCloseDrawer = () => {
+    if (discard.open) return;
+    if (translationGuard.current && !translationGuard.current()) return;
+    if (storagePhotosGuard.current && !storagePhotosGuard.current()) return;
+    if (multimediaDraft) {
+      setDiscard({ open: true, working: false, error: null });
+      return;
+    }
+    closeDrawer();
+  };
 
-    const preselectedImageData: ProjectImageData[] = analysis.foto_tags
-      .filter(
-        (fotoTag) =>
-          fotoTag.supabase_url &&
-          (fotoTag.rating === "heroica" || fotoTag.rating === "principal"),
-      )
-      .sort((a, b) =>
-        a.rating === "heroica" ? -1 : b.rating === "heroica" ? 1 : 0,
-      )
-      .slice(0, MAX_PROJECT_IMAGES)
-      .map((fotoTag) => ({
-        url: fotoTag.supabase_url!,
-        status: "pending" as const,
-      }));
+  const handleConfirmDiscard = () => {
+    if (!multimediaDraft || discard.working) return;
+    setDiscard({ open: true, working: true, error: null });
+    dispatch(
+      discardMultimediaDraft({
+        projectId: multimediaDraft.id,
+        ownerUid: multimediaDraft.user,
+      }),
+    )
+      .unwrap()
+      .then(() => {
+        closeDrawer();
+      })
+      .catch((error: { message?: string } | undefined) => {
+        setDiscard({
+          open: true,
+          working: false,
+          error: error?.message ?? "Error",
+        });
+      });
+  };
 
-    const preFill: ProjectDataProps = {
-      id: "",
-      user: targetUserId ?? user!.uid,
-      title: analysis.titulo,
-      description: analysis.descripcion,
-      keywords: analysis.tags.join(", "),
-      weblink: analysis.web || "",
-      year: analysis.anio || "",
-      state: "draft",
-      nas_folder: folderPath,
-      image_data:
-        preselectedImageData.length > 0 ? preselectedImageData : undefined,
-    };
-    setMultimediaPreFill(preFill);
-    setPendingFotoTags(analysis.foto_tags);
-    setMultimediaMinFolder(`/${folderPath}/min`);
-    setIsEditMode(false);
+  const handleCancelDiscard = () => setDiscard(NO_DISCARD);
+
+  /** Opens the draft created from multimedia in the project form, in edit mode. */
+  const handleOpenMultimediaDraft = (draft: ProjectDataProps) => {
     dispatch(clearSelectedProject());
+    setMultimediaDraft(draft);
+    setIsEditMode(true);
     setDrawerOpen(true);
   };
 
   const handleEditProject = () => {
     dispatch(clearSelectedProject());
+    setMultimediaDraft(null);
     setIsEditMode(true);
     setDrawerOpen(true);
   };
 
   const getFormData = () => {
+    if (multimediaDraft) return multimediaDraft;
     if (!project) return undefined;
 
     return {
@@ -145,80 +140,34 @@ export const useProjectDrawer = ({
       showMap: project.showMap,
       projectCollaborators: project.projectCollaborators,
       nas_folder: project.nas_folder,
+      photo_storage: project.photo_storage,
     };
   };
 
   const handleProjectSubmit = (formData: CreateProjectProps) => {
     if (translationGuard.current && !translationGuard.current()) return;
-    if (isEditMode && project) {
+    if (storagePhotosGuard.current && !storagePhotosGuard.current()) return;
+    const editingId = multimediaDraft?.id ?? project?.id;
+    if (isEditMode && editingId) {
       const updateData = {
         ...formData,
-        id: project.id,
+        id: editingId,
       };
 
       dispatch(updateProject(updateData))
         .unwrap()
         .then(() => {
+          // Saved: from now on it is a normal project, closing never deletes it.
+          setMultimediaDraft(null);
           fetchProjectsData();
           setDrawerOpen(false);
         });
     } else {
       dispatch(addProject(formData))
         .unwrap()
-        .then((result) => {
+        .then(() => {
           fetchProjectsData();
           setDrawerOpen(false);
-
-          const newProjectId = result.project?.id;
-          const nasFolder = multimediaPreFill?.nas_folder;
-          const nasUser = multimediaTargetUser ?? user;
-
-          if (newProjectId && nasFolder && nasUser?.folder_nas) {
-            const odooId = String(nasUser.odoo_id ?? "");
-            const newFolderPath = getProjectNasBaseFolderForUser(
-              newProjectId,
-              nasUser,
-              odooId,
-            );
-
-            if (newFolderPath) {
-              dispatch(nasRenameFolder({ from: nasFolder, to: newFolderPath }))
-                .unwrap()
-                .then(() =>
-                  dispatch(
-                    nasRestructure({
-                      folder: newFolderPath,
-                      projectId: String(newProjectId),
-                      odooId,
-                    }),
-                  ).unwrap(),
-                )
-                .then((restructureResult) => {
-                  if (pendingFotoTags) {
-                    const fileMapping = restructureResult.fileMapping ?? {};
-                    const translatedTags = pendingFotoTags.map((tag) => ({
-                      ...tag,
-                      filename: fileMapping[tag.filename] ?? tag.filename,
-                    }));
-                    dispatch(
-                      addProjectPhotos({
-                        projectId: newProjectId,
-                        fotoTags: translatedTags,
-                        nasBasePath: newFolderPath,
-                      }),
-                    );
-                  }
-                })
-                .catch((err) => {
-                  console.error("Error in post-create NAS operations:", err);
-                });
-            }
-          }
-
-          setMultimediaPreFill(null);
-          setPendingFotoTags(null);
-          setMultimediaMinFolder(null);
-          setMultimediaTargetUser(null);
         });
     }
   };
@@ -228,22 +177,32 @@ export const useProjectDrawer = ({
     isEditMode,
     handleOpenDrawer,
     handleCloseDrawer,
-    handleCreateFromMultimedia,
+    handleOpenMultimediaDraft,
     handleEditProject,
+    discard,
+    handleConfirmDiscard,
+    handleCancelDiscard,
     formProps: {
       registerTranslationGuard,
-      initialData: isEditMode ? getFormData() : (multimediaPreFill ?? undefined),
+      registerStoragePhotosGuard,
+      initialData: isEditMode ? getFormData() : undefined,
       onSubmit: handleProjectSubmit,
       loading,
       isEditMode,
       user: user!,
-      nasFolder: isEditMode
-        ? (project
-          ? getProjectNasFileFolder(project, user) ?? undefined
-          : undefined)
-        : (multimediaMinFolder ?? undefined),
-      projectId: isEditMode && project ? String(project.id) : undefined,
-      odooId: isEditMode
+      // Storage-backed drafts have no NAS folder.
+      nasFolder:
+        isEditMode && !multimediaDraft && project
+          ? (getProjectNasFileFolder(project, user) ?? undefined)
+          : undefined,
+      projectId: isEditMode
+        ? multimediaDraft
+          ? multimediaDraft.id
+          : project
+            ? String(project.id)
+            : undefined
+        : undefined,
+      odooId: isEditMode && !multimediaDraft
         ? user?.role === "photographer"
           ? user.odoo_id
             ? String(user.odoo_id)

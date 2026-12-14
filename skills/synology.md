@@ -1,5 +1,7 @@
 # Skill: Synology NAS — Gestión de archivos y fotos de proyecto
 
+> **Desde la rama `feat/multimedia-project-pipeline` (2026-12):** crear un proyecto desde multimedia ya **no** usa el Synology. Lo puede hacer cualquier rol: el navegador genera `alta`/`baja`/`baja_ma`/`min`, las sube a Supabase Storage (`user-media/{uid}/proyectos/{projectId}/…`) y el análisis IA lo hace Anthropic en las Edge Functions `analyze-project-photos` / `process-project-photo-analysis`. Ver `docs/project-photo-analysis.md` y `odd/tasks/multimedia-project-pipeline.md`. Este documento sigue vigente para los proyectos existentes en el NAS (ver, añadir y eliminar fotos con `NasFilesModal`, `serve-photo`, `/add-photos`). `POST /process` ya no lo llama el dashboard.
+
 ## Servicios desplegados en el Synology
 
 Hay dos servicios Node independientes:
@@ -181,7 +183,9 @@ Tamaños permitidos: `min` y `baja_ma`.
 
 ---
 
-## Flujo completo — Primera subida de fotos a proyecto nuevo
+## Flujo completo — Primera subida de fotos a proyecto nuevo (histórico, sustituido)
+
+> Ya no se usa: la creación desde multimedia va por Supabase Storage + Anthropic (ver aviso al inicio).
 
 ```
 1. ProjectsForm monta → GET /files (NAS Proxy) → muestra contador

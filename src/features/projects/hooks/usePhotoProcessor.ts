@@ -15,16 +15,6 @@ export interface FotoTag {
   supabase_url?: string;
 }
 
-export interface ProcessorAnalysis {
-  ok: boolean;
-  titulo: string;
-  descripcion: string;
-  tags: string[];
-  web?: string | null;
-  anio?: string;
-  foto_tags: FotoTag[];
-}
-
 export interface AddPhotosAnalysis {
   ok: boolean;
   message: string;
@@ -37,16 +27,13 @@ export type ProcessorState = "idle" | "processing" | "done" | "error";
 export interface UsePhotoProcessorResult {
   processorState: ProcessorState;
   processorMessage: string;
-  analysis: ProcessorAnalysis | null;
   addPhotosResult: AddPhotosAnalysis | null;
-  startProcessing: (folder: string) => void;
   startAddPhotos: (folder: string, projectId: string, odooId: string) => void;
 }
 
 export const usePhotoProcessor = (): UsePhotoProcessorResult => {
   const [processorState, setProcessorState] = useState<ProcessorState>("idle");
   const [processorMessage, setProcessorMessage] = useState("");
-  const [analysis, setAnalysis] = useState<ProcessorAnalysis | null>(null);
   const [addPhotosResult, setAddPhotosResult] =
     useState<AddPhotosAnalysis | null>(null);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -72,11 +59,7 @@ export const usePhotoProcessor = (): UsePhotoProcessorResult => {
       if (!data.inProgress) {
         stopPolling();
         if (data.ok) {
-          if (folderRef.current.startsWith("add:")) {
-            setAddPhotosResult(data.analysis ?? null);
-          } else {
-            setAnalysis(data.analysis ?? null);
-          }
+          setAddPhotosResult(data.analysis ?? null);
           setProcessorState("done");
           setProcessorMessage(data.message);
         } else {
@@ -90,39 +73,6 @@ export const usePhotoProcessor = (): UsePhotoProcessorResult => {
       setProcessorMessage("Error al comprobar el estado del procesado.");
     }
   }, []);
-
-  const startProcessing = useCallback(
-    async (folder: string) => {
-      folderRef.current = folder;
-      setProcessorState("processing");
-      setProcessorMessage("");
-      setAnalysis(null);
-
-      try {
-        const res = await fetch(`${PROCESSOR_URL}/process`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${PROCESSOR_TOKEN}`,
-          },
-          body: JSON.stringify({ folder }),
-        });
-        const data = await res.json();
-
-        if (!res.ok) {
-          setProcessorState("error");
-          setProcessorMessage(data.message ?? "Error al iniciar el procesado.");
-          return;
-        }
-
-        pollingRef.current = setInterval(checkStatus, 3000);
-      } catch {
-        setProcessorState("error");
-        setProcessorMessage("Error al conectar con el procesador.");
-      }
-    },
-    [checkStatus],
-  );
 
   const startAddPhotos = useCallback(
     async (folder: string, projectId: string, odooId: string) => {
@@ -160,9 +110,7 @@ export const usePhotoProcessor = (): UsePhotoProcessorResult => {
   return {
     processorState,
     processorMessage,
-    analysis,
     addPhotosResult,
-    startProcessing,
     startAddPhotos,
   };
 };
