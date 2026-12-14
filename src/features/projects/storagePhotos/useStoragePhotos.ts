@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppDispatch } from "@/redux/hooks";
 import { removeStorageProjectPhoto } from "@/redux/actions/ProjectPhotoActions";
@@ -32,6 +32,7 @@ import {
 import {
   fetchOwnerOdooId,
   fetchStoragePhotos,
+  type PhotoRating,
   type StoragePhoto,
 } from "./storagePhotosService";
 
@@ -56,6 +57,8 @@ interface UseStoragePhotosProps {
   onPhotoRemoved: (urls: string[]) => void;
   /** The drawer asks this before closing; false blocks the close. */
   registerCloseGuard?: (guard: (() => boolean) | null) => void;
+  /** false for projects that are not Storage-backed: nothing is loaded or guarded. Default true. */
+  enabled?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,6 +73,7 @@ export const useStoragePhotos = ({
   ownerUid,
   onPhotoRemoved,
   registerCloseGuard,
+  enabled = true,
 }: UseStoragePhotosProps) => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -111,13 +115,14 @@ export const useStoragePhotos = ({
   // Uploading/removing must not be interrupted: closing the drawer (and a
   // draft discard that follows) would race with the writes.
   useEffect(() => {
+    if (!enabled) return;
     registerCloseGuard?.(() => {
       if (!busyRef.current) return true;
       setNotice(t("projects.storagePhotos.busyClose"));
       return false;
     });
     return () => registerCloseGuard?.(null);
-  }, [registerCloseGuard, t]);
+  }, [enabled, registerCloseGuard, t]);
 
   useEffect(() => {
     if (!busy) return;
@@ -171,8 +176,26 @@ export const useStoragePhotos = ({
   }, [loadPhotos]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (enabled) void refresh();
+  }, [enabled, refresh]);
+
+  const counts = useMemo(() => {
+    const result: Record<PhotoRating, number> = { heroica: 0, principal: 0, apoyo: 0 };
+    photos.forEach((photo) => {
+      result[photo.rating] += 1;
+    });
+    return result;
+  }, [photos]);
+
+  /** Rating by public `baja` URL, to mark the publication images that are project photos. */
+  const ratingByUrl = useMemo(() => {
+    const map = new Map<string, PhotoRating>();
+    photos.forEach((photo) => {
+      map.set(photo.bajaUrl, photo.rating);
+      if (photo.supabaseUrl) map.set(photo.supabaseUrl, photo.rating);
+    });
+    return map;
+  }, [photos]);
 
   const startAnalysis = useCallback(
     async (stems: string[]) => {
@@ -471,8 +494,16 @@ export const useStoragePhotos = ({
     setRemoving(null);
   };
 
+  const processedCount = items.filter(
+    (item) => item.status === "done" || item.status === "error",
+  ).length;
+
   return {
+    enabled,
     photos,
+    counts,
+    ratingByUrl,
+    processedCount,
     loadState,
     phase,
     busy,
@@ -499,3 +530,5 @@ export const useStoragePhotos = ({
     reload: refresh,
   };
 };
+
+export type StoragePhotosManager = ReturnType<typeof useStoragePhotos>;

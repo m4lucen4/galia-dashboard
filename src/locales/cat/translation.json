@@ -648,16 +648,45 @@
       "discardDraftFailed": "No s'ha pogut esborrar l'esborrany: {{message}}. Pots tornar-ho a provar."
     },
     "storagePhotos": {
-      "title": "Fotografies del projecte",
-      "help": "Fotografies desades al teu espai d'arxius. Pots afegir-ne més o treure les que ja no vulguis.",
+      "addWithAi": "Afegeix fotos amb IA",
+      "summary": {
+        "label": "Fotos del projecte: {{count}}",
+        "heroica_one": "★ {{count}} heroica",
+        "heroica_other": "★ {{count}} heroiques",
+        "principal_one": "● {{count}} principal",
+        "principal_other": "● {{count}} principals",
+        "manage": "Gestiona les fotos",
+        "viewProgress": "Mostra el progrés",
+        "retry": "Reintenta",
+        "pending": "Anàlisi pendent",
+        "failed": "Anàlisi fallida",
+        "removing": "Traient la foto…"
+      },
+      "modal": {
+        "title": "Fotos del projecte",
+        "close": "Tanca",
+        "filterLabel": "Filtra les fotos per valoració",
+        "all": "Totes",
+        "filter": {
+          "heroica": "Heroica",
+          "principal": "Principals",
+          "apoyo": "Suport"
+        },
+        "back": "Torna a les fotos ({{count}})",
+        "emptyFilter": "No hi ha fotos amb aquesta valoració."
+      },
       "loading": "Carregant fotografies…",
       "reload": "Reintenta",
       "empty": "Aquest projecte encara no té fotografies analitzades.",
-      "noDescription": "Sense descripció",
       "rating": {
         "heroica": "Heroica",
         "principal": "Principal",
         "apoyo": "Suport"
+      },
+      "ratingHint": {
+        "heroica": "la foto que millor representa el projecte",
+        "principal": "foto clau que mostra els espais o detalls més rellevants",
+        "apoyo": "foto complementària que acompanya les principals"
       },
       "removeLabel": "Treu la foto {{name}}",
       "removeTitle": "Vols treure aquesta foto?",
@@ -671,7 +700,6 @@
       "analyzing": "Analitzant les fotos noves amb IA",
       "analysisFailedHint": "Les fotos ja pujades es conserven. Pots reintentar l'anàlisi o treure les fotos pujades.",
       "pending": "Fotos pujades pendents d'analitzar: {{count}}. No se'n poden afegir més fins que s'analitzin o es treguin.",
-      "analyzePending": "Analitza ara",
       "discardPending": "Treu les fotos pujades",
       "discarding": "Traient fotos…",
       "errors": {
@@ -684,7 +712,8 @@
         "quota": "Has arribat al límit diari d'anàlisi amb IA. Les fotos ja estan pujades: torna-ho a provar més tard o treu-les.",
         "tooManyServer": "El projecte superaria el màxim de {{max}} fotos.",
         "discardPending": "No s'han pogut treure totes les fotos pujades. Torna-ho a provar.",
-        "remove": "No s'ha pogut treure la foto. Torna-ho a provar."
+        "remove": "No s'ha pogut treure la foto. Torna-ho a provar.",
+        "full": "El projecte ja té el màxim de {{max}} fotos. Treu-ne alguna per afegir-ne més."
       }
     }
   },

@@ -20,10 +20,13 @@ import { clearNasFiles } from "../../../redux/slices/NasSlice";
 import { MediaGallerySelector } from "./MediaGallerySelector";
 import { ShowGoogleMaps } from "./projectsForm/ShowGoogleMaps";
 import { NasFilesModal } from "./NasFilesModal";
-import { PhotoIcon, FolderOpenIcon } from "@heroicons/react/24/outline";
+import { PhotoIcon, FolderOpenIcon, SparklesIcon } from "@heroicons/react/24/outline";
 import { useProjectsForm } from "../hooks/useProjectsForm";
 import { ProjectVideosSection } from "../videos/ProjectVideosSection";
 import { StoragePhotosSection } from "../storagePhotos/StoragePhotosSection";
+import type { StoragePhotosView } from "../storagePhotos/StoragePhotosModal";
+import { useStoragePhotos } from "../storagePhotos/useStoragePhotos";
+import { PhotoRatingIcon } from "../storagePhotos/PhotoRatingIcon";
 import { ProjectTranslationsEditor, type RegisterTranslationGuard } from "./ProjectTranslationsEditor";
 
 interface ProjectsFormProps {
@@ -39,7 +42,15 @@ interface ProjectsFormProps {
   registerStoragePhotosGuard?: (guard: (() => boolean) | null) => void;
 }
 
-export const ProjectsForm: React.FC<ProjectsFormProps> = ({
+/**
+ * Remounted per project so the Storage photo manager (upload progress,
+ * pending analysis) never carries over from one project to another.
+ */
+export const ProjectsForm: React.FC<ProjectsFormProps> = (props) => (
+  <ProjectsFormContent key={props.projectId ?? "new"} {...props} />
+);
+
+const ProjectsFormContent: React.FC<ProjectsFormProps> = ({
   initialData,
   onSubmit,
   loading,
@@ -72,6 +83,20 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
   } = useProjectsForm({ initialData, user, onSubmit });
 
   const [showGallerySelector, setShowGallerySelector] = useState(false);
+
+  // Spec S18: Storage (AI) projects, also the unsaved multimedia draft, manage
+  // their photos from a compact summary + modal instead of an inline section.
+  const isStorageProject = Boolean(
+    isEditMode && projectId && initialData?.photo_storage === "storage" && initialData.user,
+  );
+  const storagePhotos = useStoragePhotos({
+    projectId: projectId ?? "",
+    ownerUid: initialData?.user ?? "",
+    onPhotoRemoved: removeImagesByUrls,
+    registerCloseGuard: registerStoragePhotosGuard,
+    enabled: isStorageProject,
+  });
+  const [photosView, setPhotosView] = useState<StoragePhotosView | null>(null);
 
   useEffect(() => {
     if (nasFolder) {
@@ -173,7 +198,7 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
                 {t("projects.projectImages")}{" "}
                 <span className="font-mono">({totalImagesCount}/{MAX_PROJECT_IMAGES})</span>
               </p>
-              <div className="mt-1">
+              <div className="mt-1 flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={() => setShowGallerySelector(true)}
@@ -183,11 +208,30 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
                   <PhotoIcon className="h-5 w-5 mr-2" />
                   {t("projects.selectFromGallery")}
                 </button>
+                {isStorageProject && (
+                  <button
+                    type="button"
+                    onClick={() => setPhotosView("add")}
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-full border border-[#010000] px-5 py-3 text-sm font-medium hover:bg-[#010000]/5 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-[#010000] focus-visible:outline-offset-2 sm:w-auto"
+                  >
+                    <SparklesIcon className="mr-2 h-5 w-5" aria-hidden="true" />
+                    {t("projects.storagePhotos.addWithAi")}
+                  </button>
+                )}
               </div>
 
               <p className="text-sm text-[#010000]/65">
                 {t("projects.selectFromGalleryHelp")}
               </p>
+
+              {isStorageProject && (
+                <StoragePhotosSection
+                  manager={storagePhotos}
+                  openView={photosView}
+                  onOpen={setPhotosView}
+                  onClose={() => setPhotosView(null)}
+                />
+              )}
 
               <div
                 className={`${projectLegacyControlsClassName} [&_img]:rounded-2xl [&_img]:border-[#010000]/20 [&_button]:rounded-full [&_button]:bg-[#010000] [&_button]:text-[#d8e4d6] [&_button]:opacity-100 [&_.justify-between]:flex-wrap [&_.justify-between]:gap-2`}
@@ -197,20 +241,14 @@ export const ProjectsForm: React.FC<ProjectsFormProps> = ({
                   onReorder={handleReorderImages}
                   onRemove={handleRemoveImage}
                   maxImages={MAX_PROJECT_IMAGES}
+                  renderOverlay={(image) => {
+                    const rating = storagePhotos.ratingByUrl.get(image.url);
+                    return rating ? <PhotoRatingIcon rating={rating} /> : null;
+                  }}
                 />
               </div>
             </div>
           </fieldset>
-
-          {isEditMode && projectId && initialData?.photo_storage === "storage" && initialData.user && (
-            <StoragePhotosSection
-              key={projectId}
-              projectId={projectId}
-              ownerUid={initialData.user}
-              onPhotoRemoved={removeImagesByUrls}
-              registerCloseGuard={registerStoragePhotosGuard}
-            />
-          )}
 
           <ProjectVideosSection key={projectId ?? "new"} projectId={projectId} />
 

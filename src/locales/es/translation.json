@@ -650,16 +650,45 @@
       "discardDraftFailed": "No se pudo borrar el borrador: {{message}}. Puedes volver a intentarlo."
     },
     "storagePhotos": {
-      "title": "Fotografías del proyecto",
-      "help": "Fotografías guardadas en tu espacio de archivos. Puedes añadir más o quitar las que ya no quieras.",
+      "addWithAi": "Añadir fotos con IA",
+      "summary": {
+        "label": "Fotos del proyecto: {{count}}",
+        "heroica_one": "★ {{count}} heroica",
+        "heroica_other": "★ {{count}} heroicas",
+        "principal_one": "● {{count}} principal",
+        "principal_other": "● {{count}} principales",
+        "manage": "Gestionar fotos",
+        "viewProgress": "Ver progreso",
+        "retry": "Reintentar",
+        "pending": "Análisis pendiente",
+        "failed": "Análisis fallido",
+        "removing": "Quitando foto…"
+      },
+      "modal": {
+        "title": "Fotos del proyecto",
+        "close": "Cerrar",
+        "filterLabel": "Filtrar fotos por valoración",
+        "all": "Todas",
+        "filter": {
+          "heroica": "Heroica",
+          "principal": "Principales",
+          "apoyo": "Apoyo"
+        },
+        "back": "Volver a las fotos ({{count}})",
+        "emptyFilter": "No hay fotos con esta valoración."
+      },
       "loading": "Cargando fotografías…",
       "reload": "Reintentar",
       "empty": "Este proyecto todavía no tiene fotografías analizadas.",
-      "noDescription": "Sin descripción",
       "rating": {
         "heroica": "Heroica",
         "principal": "Principal",
         "apoyo": "Apoyo"
+      },
+      "ratingHint": {
+        "heroica": "la foto que mejor representa el proyecto",
+        "principal": "foto clave que muestra los espacios o detalles más relevantes",
+        "apoyo": "foto complementaria que acompaña a las principales"
       },
       "removeLabel": "Quitar la foto {{name}}",
       "removeTitle": "¿Quitar esta foto?",
@@ -673,7 +702,6 @@
       "analyzing": "Analizando las fotos nuevas con IA",
       "analysisFailedHint": "Las fotos ya subidas se conservan. Puedes reintentar el análisis o quitar las fotos subidas.",
       "pending": "Fotos subidas pendientes de analizar: {{count}}. No se pueden añadir más hasta analizarlas o quitarlas.",
-      "analyzePending": "Analizar ahora",
       "discardPending": "Quitar las fotos subidas",
       "discarding": "Quitando fotos…",
       "errors": {
@@ -686,7 +714,8 @@
         "quota": "Has alcanzado el límite diario de análisis con IA. Las fotos ya están subidas: vuelve a intentarlo más tarde o quítalas.",
         "tooManyServer": "El proyecto superaría el máximo de {{max}} fotos.",
         "discardPending": "No se pudieron quitar todas las fotos subidas. Inténtalo de nuevo.",
-        "remove": "No se pudo quitar la foto. Inténtalo de nuevo."
+        "remove": "No se pudo quitar la foto. Inténtalo de nuevo.",
+        "full": "El proyecto ya tiene el máximo de {{max}} fotos. Quita alguna para añadir más."
       }
     }
   },

@@ -647,16 +647,45 @@
       "discardDraftFailed": "The draft could not be deleted: {{message}}. You can try again."
     },
     "storagePhotos": {
-      "title": "Project photos",
-      "help": "Photos stored in your file space. You can add more or remove the ones you no longer want.",
+      "addWithAi": "Add photos with AI",
+      "summary": {
+        "label": "Project photos: {{count}}",
+        "heroica_one": "★ {{count}} hero",
+        "heroica_other": "★ {{count}} hero",
+        "principal_one": "● {{count}} main",
+        "principal_other": "● {{count}} main",
+        "manage": "Manage photos",
+        "viewProgress": "View progress",
+        "retry": "Retry",
+        "pending": "Analysis pending",
+        "failed": "Analysis failed",
+        "removing": "Removing photo…"
+      },
+      "modal": {
+        "title": "Project photos",
+        "close": "Close",
+        "filterLabel": "Filter photos by rating",
+        "all": "All",
+        "filter": {
+          "heroica": "Hero",
+          "principal": "Main",
+          "apoyo": "Supporting"
+        },
+        "back": "Back to photos ({{count}})",
+        "emptyFilter": "There are no photos with this rating."
+      },
       "loading": "Loading photos…",
       "reload": "Retry",
       "empty": "This project has no analysed photos yet.",
-      "noDescription": "No description",
       "rating": {
         "heroica": "Hero",
         "principal": "Main",
         "apoyo": "Supporting"
+      },
+      "ratingHint": {
+        "heroica": "the photo that best represents the project",
+        "principal": "key photo showing the most relevant spaces or details",
+        "apoyo": "complementary photo that accompanies the main ones"
       },
       "removeLabel": "Remove photo {{name}}",
       "removeTitle": "Remove this photo?",
@@ -670,7 +699,6 @@
       "analyzing": "Analysing the new photos with AI",
       "analysisFailedHint": "The photos already uploaded are kept. You can retry the analysis or remove the uploaded photos.",
       "pending": "Uploaded photos waiting to be analysed: {{count}}. You cannot add more until they are analysed or removed.",
-      "analyzePending": "Analyse now",
       "discardPending": "Remove uploaded photos",
       "discarding": "Removing photos…",
       "errors": {
@@ -683,7 +711,8 @@
         "quota": "You have reached the daily AI analysis limit. The photos are already uploaded: try again later or remove them.",
         "tooManyServer": "The project would exceed the maximum of {{max}} photos.",
         "discardPending": "Not all uploaded photos could be removed. Please try again.",
-        "remove": "The photo could not be removed. Please try again."
+        "remove": "The photo could not be removed. Please try again.",
+        "full": "The project already has the maximum of {{max}} photos. Remove some to add more."
       }
     }
   },
