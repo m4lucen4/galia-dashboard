@@ -4,7 +4,7 @@ Server-side Anthropic vision analysis of the `baja` images of a project created 
 
 | Piece | Path |
 |---|---|
-| Migration | `supabase/migrations/20261214100000_project_photo_analysis.sql` |
+| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` |
 | Entry function | `supabase/functions/analyze-project-photos` |
 | Worker function | `supabase/functions/process-project-photo-analysis` |
 | Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store,-errors}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
