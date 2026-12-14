@@ -27,7 +27,7 @@ Status: specification approved (L8); implementation in progress on branch `feat/
 | T3 | S7 | inline — edge function `analyze-project-photos` (Anthropic vision, batching, single heroica) (Risk: item 2) | — |
 | T4 | S1, S4, S6, S8 | inline — new upload modal, draft project, Storage upload, remove NAS creation flow, i18n es/en/cat | — |
 | T5 | S7 | inline — job polling, form prefill, `image_data` preselection, `project_photos` rows | — |
-| T6 | S9 | inline — library delete guard | — |
+| T6 | S9 | worker + parent — library delete guard (also `MediaGallerySelector`) | 2bfa853 (build ok; not run against live data) |
 | T8 | S12 | worker — admin Archive includes Storage-backed `project_photos` | 9461527 (build ok; needs T2 migration before runtime) |
 | T7 | all | inline — docs (`skills/synology.md`, new doc), build + lint, manual end-to-end check | — |
 
@@ -50,3 +50,4 @@ Verification: the repository has no test suite and AGENTS.md forbids creating te
 - **L8 (answers):** admin → "Sí, con selector"; cancel → "Borrar todo"; archive → "Sí, incluirlo".
 - **L9 (answers, after correcting the watermark description):** file name → "{id}-{odoo}-NNN.jpg"; watermark line 2 → "Ref: nombre del fichero".
 - **L10 (evidence):** T1 and T8 built with `pnpm build`; ESLint clean on their files. `pnpm lint` on the whole repo fails with 34 errors in unrelated files (e.g. `SitePageActions.ts`, `supabase/functions/_shared/social-*.ts`). T1 deviations: the sharpening is an approximation of PIL UnsharpMask with a 3x3 kernel; it never upscales; there is no ICC/DPI/EXIF on the outputs; metadata uses the field `year` (not `anio`). Slice boundary: about 600 lines after T1+T8; the delivery shape is decided when publishing.
+- **L11 (evidence):** T6 builds. ESLint on its files only reports a pre-existing error (`MediaGallerySelector.tsx:94`, setState in effect). The guard ignores non-numeric folders under `proyectos/` (221 existing objects from the old enrichFotoTags flow).
