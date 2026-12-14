@@ -8,6 +8,10 @@ import { modelFromEnv, type Environment } from "./publication-generation-store.t
 export const WORKER_SECRET_HEADER = "X-Project-Photo-Worker-Secret";
 export const DEFAULT_BATCH_SIZE = 8;
 export const DEFAULT_DAILY_LIMIT = 10;
+export const DEFAULT_PARALLEL_BATCHES = 4;
+export const MAX_PARALLEL_BATCHES = 6;
+// Per-photo tagging runs on a fast model; description, heroica, tags and title keep GENERATION_MODEL.
+export const DEFAULT_BATCH_MODEL = "claude-haiku-5-5";
 export const MAX_DAILY_LIMIT = 10_000;
 export type ImageSource = "base64" | "url";
 export type AnalysisMode = "create" | "add";
@@ -58,6 +62,20 @@ export function batchSizeFromEnv(env: Environment): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 12 ? parsed : DEFAULT_BATCH_SIZE;
 }
 
+// Batches analysed concurrently by one claimed step (1-6). Invalid values use the default.
+export function parallelBatchesFromEnv(env: Environment): number {
+  const parsed = Number(env("PROJECT_PHOTO_ANALYSIS_PARALLEL_BATCHES"));
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_PARALLEL_BATCHES ? parsed : DEFAULT_PARALLEL_BATCHES;
+}
+
+// Model of the per-photo batch calls. Same validation as modelFromEnv (only Claude ids; anything
+// else fails closed with not_ready instead of silently using another model).
+export function batchModelFromEnv(env: Environment): string {
+  const model = env("PROJECT_PHOTO_ANALYSIS_BATCH_MODEL")?.trim() || DEFAULT_BATCH_MODEL;
+  if (!/^claude-[a-zA-Z0-9._:-]{1,113}$/.test(model)) throw new GenerationError("not_ready");
+  return model;
+}
+
 // Starts per user per rolling 24 h; admins are exempt. Invalid values use the default.
 export function dailyLimitFromEnv(env: Environment): number {
   const parsed = Number(env("PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT"));
@@ -80,6 +98,7 @@ export function assertAnalysisReady(env: Environment): void {
   const secret = workerSecretFromEnv(env);
   if (!secret) problems.push("worker secret missing (PROJECT_PHOTO_ANALYSIS_WORKER_SECRET)");
   else if (!/^[0-9a-f]{64}$/iu.test(secret)) problems.push("worker secret is not 64 hex characters");
+  try { batchModelFromEnv(env); } catch { problems.push("PROJECT_PHOTO_ANALYSIS_BATCH_MODEL is not a claude-* model id"); }
   try {
     const target = new URL("/functions/v1/process-project-photo-analysis", env("SUPABASE_URL") ?? "");
     if (target.protocol !== "https:" || target.username || target.password) problems.push("SUPABASE_URL must be https");
@@ -96,6 +115,8 @@ export function analysisConfig(env: Environment) {
     supabaseUrl: required(env, "SUPABASE_URL").replace(/\/$/u, ""),
     apiKey: required(env, "ANTHROPIC_API_KEY"),
     model: modelFromEnv(env),
+    batchModel: batchModelFromEnv(env),
+    parallelBatches: parallelBatchesFromEnv(env),
     imageSource: (source === "url" ? "url" : "base64") as ImageSource,
   };
 }

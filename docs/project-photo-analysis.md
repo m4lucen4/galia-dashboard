@@ -1,4 +1,4 @@
-# Project photo analysis (multimedia pipeline, S4 / S7 / S10 / S13 / S14 / S15 / S16)
+# Project photo analysis (multimedia pipeline, S4 / S7 / S10 / S13 / S14 / S15 / S16 / S17)
 
 Server-side Anthropic vision analysis of the `baja` images of a project created from the browser pipeline (spec: `odd/tasks/multimedia-project-pipeline.md`). It replaces Gemini + Claude of `synology/photo_processor/ai_analyzer.py` and follows the publication-generation pattern: durable job row, service-only RPCs, worker with leases, wake via `waitUntil`.
 
@@ -84,7 +84,7 @@ supabase.from("project_photo_analysis_jobs")
   .eq("id", jobId).single();
 ```
 
-Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job takes roughly 13 batch calls plus tags/description (a few minutes).
+Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job is 13 batch calls, run 4 at a time (4 steps), plus tags/description (S17; see "Parallel batches").
 
 **Stalled jobs.** `updated_at` changes on every claim, checkpoint and failure. A healthy step is under ~2 min and a retry backoff at most 60 s, so a `queued`/`running` job whose `updated_at` has not changed for **3 minutes** has lost its wake or its worker. The dashboard then shows an error ("Reintentar análisis") that calls the entry again (same stems → the same job is re-woken; see "Start the job"). The client constant is `ANALYSIS_STALL_TIMEOUT_MS` (`projectPhotoAnalysis.ts`).
 
@@ -95,7 +95,7 @@ Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job 
 | `succeeded` | `result` is set and the `project_photos` rows exist |
 | `failed` | `error_code` and a Spanish `error` message are set; `result` is null |
 
-`progress`: `{ "phase": "queued|photos|tags|description|saving|done", "total": 11, "processed": 8, "batchesTotal": 2, "batchesDone": 1 }`. `phase` is the step being processed or pending next. In add mode the phases are only `queued`, `photos`, `saving`, `done`. `mode` (`create` | `add`) is a client-readable column like the others (the polling columns are otherwise unchanged).
+`progress`: `{ "phase": "queued|photos|tags|description|saving|done", "total": 11, "processed": 8, "batchesTotal": 2, "batchesDone": 1 }`. `phase` is the step being processed or pending next. `batchesDone` / `processed` count the batches / photos already analysed (with parallel batches they advance by several batches per update). In add mode the phases are only `queued`, `photos`, `saving`, `done`. `mode` (`create` | `add`) is a client-readable column like the others (the polling columns are otherwise unchanged).
 
 `error_code`:
 
@@ -124,6 +124,7 @@ Description retries: when the text is outside 250–400 words the step checkpoin
   "tags": ["vivienda", "hormigón", "… 8 to 15, deduplicated"],
   "heroica": "123-4567-004.jpg",
   "model": "claude-sonnet-5-5",
+  "batchModel": "claude-haiku-5-5",
   "foto_tags": [
     {
       "filename": "123-4567-001.jpg",
@@ -140,13 +141,14 @@ Description retries: when the text is outside 250–400 words the step checkpoin
 }
 ```
 
-`titulo` is present **only** when the job was started with `suggestTitle: true` and the model's title passed validation (see "Suggested title"); otherwise the key does not exist. `foto_tags` has one entry per requested stem, in request order, with the same fields as the `FotoTag` of the old NAS flow (+ `supabase_url`). Guarantees: exactly one `heroica`; `principal` count = clamp(round(20 % of photos), 3, 8), reduced to `photos − 1` for projects under 4 photos; the rest `apoyo`; `descripcion` has 250–400 words (otherwise the job fails with `description_failed`, never `succeeded` with an empty text); `iluminacion`, `tipo_plano` and `atmosfera_mood` only contain canonical values (others are dropped).
+`model` is the job's main model (editorial description, heroica, title, tag consolidation); `batchModel` (S17, **additive**: results written before it do not have it, and the browser/SQL ignore it) is the model of the per-photo batch calls. `titulo` is present **only** when the job was started with `suggestTitle: true` and the model's title passed validation (see "Suggested title"); otherwise the key does not exist. `foto_tags` has one entry per requested stem, in request order, with the same fields as the `FotoTag` of the old NAS flow (+ `supabase_url`). Guarantees: exactly one `heroica`; `principal` count = clamp(round(20 % of photos), 3, 8), reduced to `photos − 1` for projects under 4 photos; the rest `apoyo`; `descripcion` has 250–400 words (otherwise the job fails with `description_failed`, never `succeeded` with an empty text); `iluminacion`, `tipo_plano` and `atmosfera_mood` only contain canonical values (others are dropped).
 
 ### Add-mode result
 
 ```json
 {
   "mode": "add",
+  "batchModel": "claude-haiku-5-5",
   "foto_tags": [
     { "filename": "123-4567-011.jpg", "rating": "principal | apoyo", "supabase_url": "https://…/baja/123-4567-011.jpg",
       "descripcion_corta": "…", "iluminacion": [], "tipo_plano": [], "atmosfera_mood": [], "materiales_visibles": [], "elementos_arquitectonicos": [] }
@@ -154,7 +156,7 @@ Description retries: when the text is outside 250–400 words the step checkpoin
 }
 ```
 
-Same per-photo shape as create; one entry per added stem in request order; no `descripcion`, `tags`, `heroica` or `model`. `project_photo_analysis_complete` in add mode requires `mode = 'add'`, exactly the added stems, ratings only `principal`/`apoyo` and a non-empty `descripcion_corta`; it does **not** require a heroica. Create mode keeps every previous validation (exactly one `heroica`, description, tags).
+Same per-photo shape as create; one entry per added stem in request order; no `descripcion`, `tags`, `heroica` or `model`; `batchModel` is additive (S17). `project_photo_analysis_complete` in add mode requires `mode = 'add'`, exactly the added stems, ratings only `principal`/`apoyo` and a non-empty `descripcion_corta`; it does **not** require a heroica. Create mode keeps every previous validation (exactly one `heroica`, description, tags).
 
 ## Rows written on success
 
@@ -163,18 +165,29 @@ The same transaction that sets `status = 'succeeded'` upserts one `project_photo
 ## How it works
 
 1. Entry validates JWT through Auth `/user`, checks the worker configuration, then `project_photo_analysis_start` (service-only RPC) checks owner/admin (and, for `add`, `photo_storage` and the 100-photo total), locks the project, applies stale replacement, quota and resume, and inserts the job (`storage_base_path` from the owner uid). `waitUntil` wakes the worker (also for reused jobs).
-2. Worker (`X-Project-Photo-Worker-Secret`) claims one step with a 180 s lease and runs it, checkpoints, and re-wakes itself while work remains (≤ 3 steps per invocation, new claims only in the first 20 s, see "Time budget"):
-   - Add mode runs only **photos** and **saving** (`nextStep` returns `complete` right after the last batch; `buildAddResult`). The claim carries `mode`; a claim without it (rows claimed before the migration) is treated as `create`.
-   - **photos**: images are downloaded with a hard cap (see below); batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags.
-   - **tags**: candidates are deduplicated (case/accent-insensitive); if 8–15 remain they are used as is, otherwise Claude consolidates them (text only). Final set capped at 15 and topped up to 8 from the candidates.
-   - **description**: ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them and, when the job has `suggestTitle`, a project title (`EDITORIAL_TITLE_PROMPT` / `EDITORIAL_TITLE_SCHEMA`).
+2. Worker (`X-Project-Photo-Worker-Secret`) claims one step with a 180 s lease and runs it, checkpoints, and re-wakes itself while work remains (≤ 3 steps per invocation, new claims only in the first 10 s, see "Time budget"):
+   - Add mode runs only **photos** (parallel batches, batch model) and **saving** (`nextStep` returns `complete` right after the last batch; `buildAddResult`). The claim carries `mode`; a claim without it (rows claimed before the migration) is treated as `create`.
+   - **photos**: one step analyses up to `PROJECT_PHOTO_ANALYSIS_PARALLEL_BATCHES` (default 4) batches **concurrently** (see "Parallel batches"); images are downloaded with a hard cap (see below); batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags. These calls use `PROJECT_PHOTO_ANALYSIS_BATCH_MODEL` (default `claude-haiku-5-5`).
+   - **tags** (main model when it needs a call): candidates are deduplicated (case/accent-insensitive); if 8–15 remain they are used as is, otherwise Claude consolidates them (text only). Final set capped at 15 and topped up to 8 from the candidates.
+   - **description** (main model): ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them and, when the job has `suggestTitle`, a project title (`EDITORIAL_TITLE_PROMPT` / `EDITORIAL_TITLE_SCHEMA`).
    - **saving**: ratings assigned in code (heroica, then principales by score, rest apoyo) and `project_photo_analysis_complete` writes rows + result atomically.
-3. Image download is capped at 5 MB per image: `Content-Length` is checked before reading and, when absent or wrong, the stream is aborted as soon as it passes the cap. An oversized image fails the job with `image_too_large` naming the file. Nothing larger than the cap is ever buffered.
+3. Image download is capped at 5 MB per image (and bounded per step, see "Parallel batches"): `Content-Length` is checked before reading and, when absent or wrong, the stream is aborted as soon as it passes the cap. An oversized image fails the job with `image_too_large` naming the file. Nothing larger than the cap is ever buffered.
 4. A crashed worker leaves an expired lease; the next claim retakes the step (max 3 takeovers per step, then `lease_expired`).
+
+## Parallel batches and models (S17)
+
+**Parallel batches.** A claimed `photos` step takes the next pending batches, up to `PROJECT_PHOTO_ANALYSIS_PARALLEL_BATCHES` (1–6, default 4), and runs their provider calls concurrently (`Promise.allSettled`). Results are merged **in batch order** (whichever call finishes first) into one checkpoint. 13 batches (100 photos) with parallelism 4 are 4 steps (4 + 4 + 4 + 1) instead of 13. Applies to create and add mode alike. Retry/backoff/quota rules are the T9 ones, applied per step:
+
+- A batch is done when all its photos are in the checkpointed `photos`; `nextBatch` still mirrors the contiguous done prefix, and `progress.batchesDone` / `processed` count every done batch. Nothing is analysed twice, also with states written by the sequential worker (same shape, no migration).
+- **Some batches fail, others succeed:** the successful batches are checkpointed (the step does not fail) and the failed ones stay pending: the next step runs them again (together with the following batches). If every failure is retryable, the worker waits the usual backoff before waking itself (15 s, raised to the provider `retry-after`, max 60 s; in-process wake: a concurrent wake could retry earlier, and a repeated failure then goes through the normal path below). A permanent failure (400/401/403/404/413/422, `image_too_large`, refusal) is not delayed: the next step reproduces it and fails the job as today, with the completed batches in `batch_state` for the resume. Each partial step logs `project_photo_analysis_partial_batches`.
+- **No batch succeeded:** the step fails with one representative error (a permanent one first, otherwise the one with the longest `retry-after`): the SQL attempt counting (3 per step), backoff, retry-after and permanent-failure handling are unchanged. The step attempt counter restarts at every checkpoint that made progress.
+- **Image downloads of the whole step** share one pool of `IMAGE_DOWNLOAD_CONCURRENCY` = 8 concurrent downloads (never 32 at once), the 5 MB per-image cap (R1-002), a 20 s per-image timeout and a 30 s deadline for all the images of the step (`IMAGE_PHASE_TIMEOUT_MS`). The raw bytes held by one step are limited to `MAX_STEP_IMAGE_BYTES` = 40 MB: a batch that would exceed it (only possible with unusually large images) is **deferred** to the next step, not failed; the first batch of a step is exempt, so a single batch behaves as before.
+
+**Models.** Per-photo batch calls use `PROJECT_PHOTO_ANALYSIS_BATCH_MODEL` (default `claude-haiku-5-5`). Tag consolidation (only when the candidates are not already 8–15), the editorial description + heroica and the AI title use the main model (`GENERATION_MODEL`, default `claude-sonnet-5-5`, stored in the job as `requested_model`). Both ids are validated like `GENERATION_MODEL` (`claude-*` charset); an invalid batch model fails closed (`503 analysis_not_ready` at the entry, no job; `not_ready` at the worker). The batch model is **not** stored in the job: it is read from the worker's environment at each step. `job.result` records `model` (main, unchanged) and `batchModel` (the model reported by the provider for the batch calls). The result shape change is additive.
 
 ## Time budget
 
-One worker invocation must finish inside the Edge wall clock (150 s). The slowest step is a vision step: image fetch (all images in parallel, `IMAGE_FETCH_TIMEOUT_MS` = 20 s, covers the body read) + one provider call (`VISION_TIMEOUT_MS` = 90 s). A **new claim only starts while elapsed time is below `NEW_CLAIM_BUDGET_MS` = 150 − 20 − 90 − 20 (RPC/base64 margin) = 20 s**; the first claim of an invocation always runs. The text-only tags step (45 s) fits inside the same bound. The lease (180 s) exceeds the worst step (110 s). These constants live in `_shared/project-photo-analysis.ts`; lowering a timeout or raising the budget requires keeping `budget + fetch + vision + margin ≤ 150 s`.
+One worker invocation must finish inside the Edge wall clock (150 s). The slowest step is a vision step: the image download phase of the whole step (≤ `IMAGE_PHASE_TIMEOUT_MS` = 30 s, covers the bodies) + the provider calls. Parallel batch calls overlap, so the step lasts about as long as the **slowest** batch, and each call keeps its own `VISION_TIMEOUT_MS` = 90 s; the text-only tags step (45 s) fits inside the same bound. A **new claim only starts while elapsed time is below `NEW_CLAIM_BUDGET_MS` = 150 − 30 − 90 − 20 (RPC/base64 margin) = 10 s** (was 20 s before S17, when the fetch phase was 20 s); the first claim of an invocation always runs, and the worker re-wakes itself while work remains. The lease (180 s) exceeds the worst step (120 s plus RPCs). These constants live in `_shared/project-photo-analysis.ts`; changing a timeout requires keeping `budget + image phase + vision + margin = 150 s`.
 
 Deviation from the Synology analyzer (fixes listed in S7): the rating is decided over the whole project instead of per batch (exactly one heroica), tags are capped, and a failed description fails the job.
 
@@ -184,9 +197,11 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 |---|---|
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` | Provided by Supabase |
 | `ANTHROPIC_API_KEY` | Worker (same secret as publication generation) |
-| `GENERATION_MODEL` | Shared with publication generation; default `claude-sonnet-5-5`; only `claude-*` accepted |
+| `GENERATION_MODEL` | Shared with publication generation; default `claude-sonnet-5-5`; only `claude-*` accepted. Main model: tags consolidation, description, heroica, title |
 | `PROJECT_PHOTO_ANALYSIS_WORKER_SECRET` | 64 hex chars; falls back to `PUBLICATION_GENERATION_WORKER_SECRET` when unset |
 | `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` | Optional, 1–12, default 8 |
+| `PROJECT_PHOTO_ANALYSIS_PARALLEL_BATCHES` | Optional (S17), integer 1–6, default 4: batches analysed concurrently per step; invalid values use the default. More parallelism raises the request rate against the Anthropic quota (429s are retried as usual) and the memory per step; use 1 to restore the sequential behaviour |
+| `PROJECT_PHOTO_ANALYSIS_BATCH_MODEL` | Optional (S17), default `claude-haiku-5-5`; only `claude-*` ids are accepted (otherwise `analysis_not_ready`). Model of the per-photo batch calls; set it to the main model to disable the fast model |
 | `PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT` | Optional, integer 1–10000, default 10: analysis starts per user per rolling 24 h (admins exempt) |
 | `PROJECT_PHOTO_ANALYSIS_IMAGE_SOURCE` | Optional: `base64` (default, the worker downloads the public `baja` URL) or `url` (Anthropic fetches the public URL) |
 
@@ -196,4 +211,5 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 - Deploy order: migration → functions → frontend (the frontend inserts `photo_storage = 'none'` and sends `suggestTitle`; without the migration the first fails the check constraint and the second a missing RPC parameter). The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
 - The entry refuses to enqueue (`503 analysis_not_ready`) unless `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret and an https `SUPABASE_URL` are set: provision them **before** exposing the feature.
-- Edge wall-clock: a step can take up to ~110 s (see "Time budget"); the plan's function timeout must be at least 150 s.
+- Edge wall-clock: a step can take up to ~120 s (see "Time budget"); the plan's function timeout must be at least 150 s.
+- S17 needs **no migration** and no new secret: both new variables have defaults (4 parallel batches, `claude-haiku-5-5`). Deploy the two functions together; the frontend is unaffected (`batchModel` is an additive result key). Jobs in flight keep working: the checkpoint shape is unchanged. `output_config.effort` is sent to the batch model as before; if the provider rejects it for the batch model the job fails with `provider_rejected`: set `PROJECT_PHOTO_ANALYSIS_BATCH_MODEL` to the main model.

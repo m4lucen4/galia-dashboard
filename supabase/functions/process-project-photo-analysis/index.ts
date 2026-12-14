@@ -9,13 +9,14 @@ import {
 } from "../_shared/project-photo-analysis-store.ts";
 
 // NEW_CLAIM_BUDGET_MS (shared module): time already spent after which no further claim
-// is started in this invocation. Derived so that claim start + image fetch timeout +
-// vision timeout + RPC margin stays below the 150 s Edge wall clock.
+// is started in this invocation. Derived so that claim start + image download phase +
+// vision timeout (parallel batch calls overlap, so one timeout covers the whole step) +
+// RPC margin stays below the 150 s Edge wall clock.
 const MAX_CLAIMS = 3;
 
 type Outcome = { kind: "continue" } | { kind: "retry"; delayMs: number } | { kind: "done" } | { kind: "fenced" };
 
-// One invocation processes a few steps (batch / tags / description / save) and then
+// One invocation processes a few steps (parallel batches / tags / description / save) and then
 // re-wakes itself while work remains. Persisted jobs, leases and any external
 // schedule calling this endpoint are the recovery path; nothing depends on waitUntil.
 export function createHandler(
@@ -52,8 +53,17 @@ export function createHandler(
             return await store.complete(claim, step.result as unknown as Record<string, unknown>)
               ? { kind: "done" } : { kind: "fenced" };
           }
-          return await store.checkpoint(claim, step.state as unknown as Record<string, unknown>, step.progress)
-            ? { kind: "continue" } : { kind: "fenced" };
+          const saved = await store.checkpoint(claim, step.state as unknown as Record<string, unknown>, step.progress);
+          if (!saved) return { kind: "fenced" };
+          if (step.failedBatches?.length) {
+            // Parallel step with partial failure: the completed batches are saved, the failed ones run
+            // again in a later step (a retryable failure waits for the provider's backoff first).
+            console.error(JSON.stringify({
+              event: "project_photo_analysis_partial_batches", jobId: claim.jobId, attempt: claim.attempt,
+              failedBatches: step.failedBatches, retryDelaySeconds: step.retryDelaySeconds,
+            }));
+          }
+          return step.retryDelaySeconds ? { kind: "retry", delayMs: step.retryDelaySeconds * 1000 } : { kind: "continue" };
         } catch (error) {
           // A failed checkpoint/complete write (network blip, timeout, deadlock) is
           // transient: requeue the step instead of failing the job for good.

@@ -15,17 +15,26 @@ export const MAX_FILES = 100;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Anthropic per-image limit
 
 // Time budget (one worker invocation must finish inside the Edge wall clock). The
-// slowest step is a vision step: image fetch (all images in parallel) + one provider
-// call. A new claim may only start while the elapsed time leaves room for that step
-// plus the claim/checkpoint RPCs and base64 encoding (NEW_CLAIM_MARGIN_MS):
-//   NEW_CLAIM_BUDGET_MS + IMAGE_FETCH_TIMEOUT_MS + VISION_TIMEOUT_MS + margin = 150 s.
+// slowest step is a vision step: the image download phase of the whole step (at most
+// IMAGE_DOWNLOAD_CONCURRENCY images at a time, IMAGE_PHASE_TIMEOUT_MS for all of them)
+// + the provider calls. A parallel step runs its batch calls concurrently, so its
+// duration is the slowest batch, not the sum: each call keeps its own VISION_TIMEOUT_MS.
+// A new claim may only start while the elapsed time leaves room for that step plus the
+// claim/checkpoint RPCs and base64 encoding (NEW_CLAIM_MARGIN_MS):
+//   NEW_CLAIM_BUDGET_MS + IMAGE_PHASE_TIMEOUT_MS + VISION_TIMEOUT_MS + margin = 150 s.
 export const WORKER_WALL_CLOCK_MS = 150_000;
-export const IMAGE_FETCH_TIMEOUT_MS = 20_000;
+export const IMAGE_FETCH_TIMEOUT_MS = 20_000; // one image (headers + body)
+export const IMAGE_PHASE_TIMEOUT_MS = 30_000; // every image of one step
+export const IMAGE_DOWNLOAD_CONCURRENCY = 8;
+// Raw JPEG bytes a parallel step may hold at once (the first batch of a step is exempt, so a
+// single batch of 8 x 5 MB images still works as before). Batches that would exceed it are
+// deferred to the next step, never failed.
+export const MAX_STEP_IMAGE_BYTES = 40 * 1024 * 1024;
 export const VISION_TIMEOUT_MS = 90_000;
 export const TEXT_TIMEOUT_MS = 45_000;
 export const NEW_CLAIM_MARGIN_MS = 20_000;
 export const NEW_CLAIM_BUDGET_MS =
-  WORKER_WALL_CLOCK_MS - IMAGE_FETCH_TIMEOUT_MS - Math.max(VISION_TIMEOUT_MS, TEXT_TIMEOUT_MS) - NEW_CLAIM_MARGIN_MS;
+  WORKER_WALL_CLOCK_MS - IMAGE_PHASE_TIMEOUT_MS - Math.max(VISION_TIMEOUT_MS, TEXT_TIMEOUT_MS) - NEW_CLAIM_MARGIN_MS;
 export const MAX_RETRY_DELAY_SECONDS = 60;
 export const MAX_DESCRIPTION_ATTEMPTS = 3;
 const MAX_ERROR_BODY_BYTES = 4096;
@@ -209,7 +218,10 @@ export interface AnalysisState {
   descripcion?: string;
   /** Suggested project title (only when the job asked for one and the model's title was valid). */
   titulo?: string;
+  /** Model of the editorial call (the job's main model). */
   model?: string;
+  /** Model of the per-photo batch calls (latest batch response). */
+  batchModel?: string;
   // Description retries: corrective feedback for the next prompt (persisted across claims).
   descriptionAttempts?: number;
   descriptionFeedback?: { words: number; previous: string };
@@ -218,12 +230,26 @@ export interface AnalysisState {
 export interface RunConfig {
   supabaseUrl: string;
   apiKey: string;
+  /** Main model: tags consolidation, editorial description, heroica and title. */
   model: string;
+  /** Per-photo batch calls (fast model). */
+  batchModel: string;
+  /** Batches analysed concurrently by one step (1-6). */
+  parallelBatches: number;
   imageSource: ImageSource;
 }
 
+export interface FailedBatch { index: number; code: StepErrorCode; retry: boolean; httpStatus?: number; reason?: string }
+
 export type StepResult =
-  | { kind: "checkpoint"; state: AnalysisState; progress: Record<string, unknown> }
+  | {
+    kind: "checkpoint"; state: AnalysisState; progress: Record<string, unknown>;
+    /** Parallel step where some batches failed with retryable errors while others were checkpointed:
+     *  seconds the worker waits before waking itself (provider retry-after / backoff). */
+    retryDelaySeconds?: number;
+    /** Batches of this step that failed (and will run again); for the worker log only. */
+    failedBatches?: FailedBatch[];
+  }
   | { kind: "complete"; result: AnalysisResult | AddAnalysisResult };
 
 type FotoTag = Omit<PhotoTags, "puntuacion"> & { rating: "heroica" | "principal" | "apoyo"; supabase_url: string };
@@ -234,17 +260,22 @@ export interface AnalysisResult {
   titulo?: string;
   tags: string[];
   heroica: string;
+  /** Model of the editorial call (main model). */
   model: string;
+  /** Model of the per-photo batch calls (additive field). */
+  batchModel: string;
   foto_tags: FotoTag[];
 }
 
 // Add mode: only the per-photo analysis of the added stems; ratings are never "heroica".
 export interface AddAnalysisResult {
   mode: "add";
+  /** Model of the per-photo batch calls (additive field). */
+  batchModel: string;
   foto_tags: Array<Omit<FotoTag, "rating"> & { rating: "principal" | "apoyo" }>;
 }
 
-type Step = { kind: "batch"; index: number } | { kind: "tags" } | { kind: "editorial" } | { kind: "complete" };
+type Step = { kind: "batch"; indices: number[] } | { kind: "tags" } | { kind: "editorial" } | { kind: "complete" };
 
 export function batchesTotal(files: number, batchSize: number): number {
   return Math.ceil(files / batchSize);
@@ -263,6 +294,7 @@ export function readState(raw: unknown): AnalysisState {
     ...(typeof source.descripcion === "string" ? { descripcion: source.descripcion } : {}),
     ...(typeof source.titulo === "string" ? { titulo: source.titulo } : {}),
     ...(typeof source.model === "string" ? { model: source.model } : {}),
+    ...(typeof source.batchModel === "string" ? { batchModel: source.batchModel } : {}),
     ...(typeof source.descriptionAttempts === "number" && Number.isInteger(source.descriptionAttempts) &&
       source.descriptionAttempts >= 0 ? { descriptionAttempts: source.descriptionAttempts } : {}),
     ...(record(source.descriptionFeedback) && typeof source.descriptionFeedback.words === "number" &&
@@ -273,8 +305,38 @@ export function readState(raw: unknown): AnalysisState {
   };
 }
 
-export function nextStep(state: AnalysisState, files: number, batchSize: number, mode: AnalysisMode = "create"): Step {
-  if (state.nextBatch < batchesTotal(files, batchSize)) return { kind: "batch", index: state.nextBatch };
+export function batchStems(files: string[], batchSize: number, index: number): string[] {
+  return files.slice(index * batchSize, (index + 1) * batchSize);
+}
+
+// A batch is done when every one of its photos has been analysed. Derived from the photos
+// (not from a counter) so that batches finished out of order by a parallel step survive a
+// partial failure and are never analysed twice; nextBatch only mirrors the contiguous prefix.
+export function completedBatches(state: AnalysisState, files: string[], batchSize: number): Set<number> {
+  const have = new Set(state.photos.map((photo) => photo.filename));
+  const done = new Set<number>();
+  for (let index = 0; index < batchesTotal(files.length, batchSize); index++) {
+    if (batchStems(files, batchSize, index).every((stem) => have.has(`${stem}.jpg`))) done.add(index);
+  }
+  return done;
+}
+
+export function contiguousBatches(done: Set<number>): number {
+  let count = 0;
+  while (done.has(count)) count++;
+  return count;
+}
+
+// The next step: up to `parallel` pending batches (lowest indices first), then the single-call steps.
+export function nextStep(
+  state: AnalysisState, files: string[], batchSize: number, mode: AnalysisMode = "create", parallel = 1,
+): Step {
+  const done = completedBatches(state, files, batchSize);
+  const pending: number[] = [];
+  for (let index = 0; index < batchesTotal(files.length, batchSize) && pending.length < Math.max(1, parallel); index++) {
+    if (!done.has(index)) pending.push(index);
+  }
+  if (pending.length > 0) return { kind: "batch", indices: pending };
   // Add mode has no tags and no editorial step: the batches are the whole analysis.
   if (mode === "add") return { kind: "complete" };
   if (!state.tags) return { kind: "tags" };
@@ -328,12 +390,88 @@ async function readCapped(response: Response, max: number): Promise<Uint8Array |
   return bytes;
 }
 
+// At most `max` tasks run at once; the rest wait in FIFO order (so the first batch's images
+// are downloaded first and its provider call can start while later images still download).
+export function createLimiter(max: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async function limit<T>(task: () => Promise<T>): Promise<T> {
+    if (active < max) active++;
+    else await new Promise<void>((resolve) => queue.push(resolve)); // the slot is handed over
+    try { return await task(); } finally {
+      const next = queue.shift();
+      if (next) next(); else active--;
+    }
+  };
+}
+
+// Raw image bytes held by the batches of one step (see MAX_STEP_IMAGE_BYTES).
+class StepBytes {
+  used = 0;
+  readonly max: number;
+  constructor(max: number) { this.max = max; }
+}
+
+// Marks a batch that did not fit the step's memory budget: it runs in a later step.
+class BatchDeferred extends Error {
+  constructor() { super("batch_deferred"); }
+}
+
+class BatchBytes {
+  taken = 0;
+  deferred = false;
+  private readonly step: StepBytes;
+  private readonly exempt: boolean;
+  constructor(step: StepBytes, exempt: boolean) { this.step = step; this.exempt = exempt; }
+  take(bytes: number): boolean {
+    if (this.deferred) return false;
+    if (!this.exempt && this.step.used + bytes > this.step.max) {
+      this.deferred = true;
+      this.release();
+      return false;
+    }
+    this.step.used += bytes;
+    this.taken += bytes;
+    return true;
+  }
+  release() {
+    this.step.used -= this.taken;
+    this.taken = 0;
+  }
+}
+
+// Download bounds shared by every image of one step.
+interface ImageContext {
+  limit: <T>(task: () => Promise<T>) => Promise<T>;
+  /** Absolute time (ms) by which every image of the step must have been read. */
+  deadline: number;
+  bytes?: BatchBytes;
+}
+
+function newImageContext(bytes?: BatchBytes, shared?: Pick<ImageContext, "limit" | "deadline">): ImageContext {
+  return {
+    limit: shared?.limit ?? createLimiter(IMAGE_DOWNLOAD_CONCURRENCY),
+    deadline: shared?.deadline ?? Date.now() + IMAGE_PHASE_TIMEOUT_MS,
+    ...(bytes ? { bytes } : {}),
+  };
+}
+
 async function imageBlock(
-  url: string, stem: string, source: ImageSource, fetcher: typeof fetch,
+  url: string, stem: string, source: ImageSource, fetcher: typeof fetch, context: ImageContext,
 ): Promise<ContentBlock> {
   if (source === "url") return { type: "image", source: { type: "url", url } };
+  return await context.limit(() => downloadImage(url, stem, fetcher, context));
+}
+
+async function downloadImage(
+  url: string, stem: string, fetcher: typeof fetch, context: ImageContext,
+): Promise<ContentBlock> {
+  if (context.bytes?.deferred) throw new BatchDeferred();
+  // The per-image timeout covers headers and body; the phase deadline bounds the whole step.
+  const timeout = Math.min(IMAGE_FETCH_TIMEOUT_MS, context.deadline - Date.now());
+  if (timeout <= 0) throw new StepError("image_unavailable", true);
   let response: Response;
-  try { response = await fetcher(url, { signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS) }); } catch {
+  try { response = await fetcher(url, { signal: AbortSignal.timeout(timeout) }); } catch {
     throw new StepError("image_unavailable", true);
   }
   if (!response.ok) {
@@ -356,15 +494,16 @@ async function imageBlock(
     });
   }
   if (bytes.length === 0) throw new StepError("image_unavailable", false);
+  if (context.bytes && !context.bytes.take(bytes.length)) throw new BatchDeferred();
   return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: toBase64(bytes) } };
 }
 
 // Image, then its label, for each photo (same layout as the Synology analyzer).
 async function photoBlocks(
-  stems: string[], claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch,
+  stems: string[], claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch, context: ImageContext,
 ): Promise<ContentBlock[]> {
   const images = await Promise.all(stems.map((stem) =>
-    imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), stem, config.imageSource, fetcher)
+    imageBlock(publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem), stem, config.imageSource, fetcher, context)
   ));
   return stems.flatMap((stem, i) => [images[i], { type: "text", text: `[Foto: ${stem}.jpg]` }]);
 }
@@ -594,6 +733,7 @@ export function buildAddResult(
   const ratings = assignAddRatings(state.photos);
   return {
     mode: "add",
+    batchModel: state.batchModel ?? config.batchModel,
     foto_tags: files.map((stem) => {
       const photo = byName.get(`${stem}.jpg`);
       if (!photo) throw new StepError("internal_error", false);
@@ -623,6 +763,7 @@ export function buildResult(state: AnalysisState, files: string[], claim: Analys
     tags: state.tags,
     heroica,
     model: state.model ?? config.model,
+    batchModel: state.batchModel ?? config.batchModel,
     foto_tags: files.map((stem) => {
       const photo = byName.get(`${stem}.jpg`);
       if (!photo) throw new StepError("internal_error", false);
@@ -642,37 +783,98 @@ export function buildResult(state: AnalysisState, files: string[], claim: Analys
 
 function progressFor(state: AnalysisState, claim: AnalysisClaim, phase: string): Record<string, unknown> {
   const total = batchesTotal(claim.files.length, claim.batchSize);
-  return {
-    phase, total: claim.files.length,
-    processed: Math.min(claim.files.length, state.nextBatch * claim.batchSize),
-    batchesTotal: total, batchesDone: Math.min(total, state.nextBatch),
-  };
+  const done = completedBatches(state, claim.files, claim.batchSize);
+  let processed = 0;
+  for (const index of done) processed += batchStems(claim.files, claim.batchSize, index).length;
+  return { phase, total: claim.files.length, processed, batchesTotal: total, batchesDone: done.size };
 }
 
 function phaseOf(step: Step): string {
   return step.kind === "batch" ? "photos" : step.kind === "tags" ? "tags" : step.kind === "editorial" ? "description" : "saving";
 }
 
+interface BatchOutput { index: number; photos: PhotoTags[]; tags: string[]; model: string }
+
+// One batch: its images (shared download bounds), one provider call on the batch model, parsing.
 async function runBatch(
-  claim: AnalysisClaim, state: AnalysisState, index: number, config: RunConfig, fetcher: typeof fetch,
-): Promise<AnalysisState> {
-  const stems = claim.files.slice(index * claim.batchSize, (index + 1) * claim.batchSize);
-  const content = [
-    ...await photoBlocks(stems, claim, config, fetcher),
-    { type: "text", text: `Lote ${index + 1} de ${batchesTotal(claim.files.length, claim.batchSize)}: ${stems.length} fotografías.` },
-  ];
-  const response = await sendVision(
-    { model: config.model, system: BATCH_PROMPT, content, schema: BATCH_SCHEMA, maxTokens: MAX_OUTPUT_TOKENS },
-    config.apiKey, VISION_TIMEOUT_MS, fetcher,
-  );
-  const parsed = parseBatch(response.text, stems);
-  return {
+  claim: AnalysisClaim, index: number, config: RunConfig, fetcher: typeof fetch, context: ImageContext,
+): Promise<BatchOutput> {
+  try {
+    const stems = batchStems(claim.files, claim.batchSize, index);
+    const content = [
+      ...await photoBlocks(stems, claim, config, fetcher, context),
+      { type: "text", text: `Lote ${index + 1} de ${batchesTotal(claim.files.length, claim.batchSize)}: ${stems.length} fotografías.` },
+    ];
+    const response = await sendVision(
+      { model: config.batchModel, system: BATCH_PROMPT, content, schema: BATCH_SCHEMA, maxTokens: MAX_OUTPUT_TOKENS },
+      config.apiKey, VISION_TIMEOUT_MS, fetcher,
+    );
+    const parsed = parseBatch(response.text, stems);
+    return { index, photos: parsed.photos, tags: parsed.tags.map(normalizeTag).filter((tag): tag is string => tag !== null), model: response.model };
+  } finally {
+    context.bytes?.release(); // the request has been sent (or the batch is abandoned)
+  }
+}
+
+// With several failures one error represents the step: a permanent one (it fails the job anyway),
+// otherwise the one that asks for the longest wait.
+function representativeFailure(failures: Array<{ index: number; error: StepError }>): StepError {
+  const permanent = failures.find((failure) => !failure.error.retry);
+  if (permanent) return permanent.error;
+  return failures.reduce((best, failure) =>
+    (failure.error.diagnostic?.retryAfterSeconds ?? 0) > (best.error.diagnostic?.retryAfterSeconds ?? 0) ? failure : best).error;
+}
+
+interface BatchesOutcome { state: AnalysisState; retryDelaySeconds?: number; failedBatches?: FailedBatch[] }
+
+// Runs the given batches concurrently (their provider calls overlap; images are downloaded through
+// one bounded pool) and merges the successful ones in batch order into one checkpoint.
+//  - every batch ok: all merged;
+//  - some failed: the successful batches are kept (the failed ones stay pending and run again in
+//    the next step); the step only fails when NO batch succeeded, with the representative error, so
+//    the SQL attempt counting, backoff, retry-after and permanent-failure rules are the T9 ones;
+//  - a batch that did not fit the step's memory budget is deferred, not failed.
+async function runBatches(
+  claim: AnalysisClaim, state: AnalysisState, indices: number[], config: RunConfig, fetcher: typeof fetch,
+): Promise<BatchesOutcome> {
+  const shared = new StepBytes(MAX_STEP_IMAGE_BYTES);
+  const images = newImageContext();
+  const settled = await Promise.allSettled(indices.map((index, position) =>
+    runBatch(claim, index, config, fetcher, newImageContext(new BatchBytes(shared, position === 0), images))
+  ));
+  const succeeded: BatchOutput[] = [];
+  const failures: Array<{ index: number; error: StepError }> = [];
+  settled.forEach((outcome, position) => {
+    if (outcome.status === "fulfilled") succeeded.push(outcome.value);
+    else if (!(outcome.reason instanceof BatchDeferred)) failures.push({ index: indices[position], error: toStepError(outcome.reason) });
+  });
+  if (succeeded.length === 0) {
+    throw failures.length > 0 ? representativeFailure(failures) : new StepError("internal_error", true);
+  }
+  succeeded.sort((a, b) => a.index - b.index); // merge in batch order, whatever finished first
+  const analysed = new Set(succeeded.flatMap((batch) => batch.photos.map((photo) => photo.filename)));
+  // Replaying a batch (lease takeover) replaces its photos instead of duplicating them.
+  const photos = [...state.photos.filter((photo) => !analysed.has(photo.filename)), ...succeeded.flatMap((batch) => batch.photos)];
+  const merged: AnalysisState = {
     ...state,
-    nextBatch: index + 1,
-    // Replaying a batch (lease takeover) replaces its photos instead of duplicating them.
-    photos: [...state.photos.filter((photo) => !parsed.photos.some((p) => p.filename === photo.filename)), ...parsed.photos],
-    tagCandidates: [...state.tagCandidates, ...parsed.tags.map(normalizeTag).filter((tag): tag is string => tag !== null)],
-    model: response.model,
+    photos,
+    tagCandidates: [...state.tagCandidates, ...succeeded.flatMap((batch) => batch.tags)],
+    batchModel: succeeded[succeeded.length - 1].model,
+  };
+  merged.nextBatch = contiguousBatches(completedBatches(merged, claim.files, claim.batchSize));
+  if (failures.length === 0) return { state: merged };
+  const retryable = failures.every((failure) => failure.error.retry);
+  const retryAfter = Math.max(0, ...failures.map((failure) => failure.error.diagnostic?.retryAfterSeconds ?? 0));
+  return {
+    state: merged,
+    // Retryable failures wait like a first attempt would (15 s, raised to retry-after, max 60 s);
+    // a permanent one is reproduced by the next step and fails the job at once.
+    ...(retryable ? { retryDelaySeconds: retryDelaySeconds(1, retryAfter || undefined) } : {}),
+    failedBatches: failures.map(({ index, error }) => ({
+      index, code: error.code, retry: error.retry,
+      ...(error.diagnostic?.httpStatus !== undefined ? { httpStatus: error.diagnostic.httpStatus } : {}),
+      ...(error.diagnostic?.reason !== undefined ? { reason: error.diagnostic.reason } : {}),
+    })),
   };
 }
 
@@ -743,7 +945,7 @@ async function runEditorial(
   const candidates = rankPhotos(state.photos).slice(0, EDITORIAL_IMAGES);
   const stems = candidates.map((photo) => photo.filename.replace(/\.jpg$/u, ""));
   const content = [
-    ...await photoBlocks(stems, claim, config, fetcher),
+    ...await photoBlocks(stems, claim, config, fetcher, newImageContext()),
     { type: "text", text: JSON.stringify({
       tags_proyecto: state.tags ?? [],
       descripciones_cortas: candidates.map((photo) => ({ filename: photo.filename, descripcion: photo.descripcion_corta })),
@@ -794,11 +996,13 @@ async function runEditorial(
   return done;
 }
 
-// Runs exactly one step. Throws StepError/ProviderError for the worker to map.
+// Runs exactly one step (a step is up to `parallelBatches` batches, or tags, or editorial).
+// Throws StepError/ProviderError for the worker to map.
 export async function runStep(claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch = fetch): Promise<StepResult> {
   const state = readState(claim.state);
   const mode: AnalysisMode = claim.mode === "add" ? "add" : "create";
-  const step = nextStep(state, claim.files.length, claim.batchSize, mode);
+  const parallel = config.parallelBatches;
+  const step = nextStep(state, claim.files, claim.batchSize, mode, parallel);
   if (step.kind === "complete") {
     return {
       kind: "complete",
@@ -806,9 +1010,13 @@ export async function runStep(claim: AnalysisClaim, config: RunConfig, fetcher: 
     };
   }
   let next: AnalysisState;
-  if (step.kind === "batch") next = await runBatch(claim, state, step.index, config, fetcher);
-  else if (step.kind === "tags") next = await runTags(state, config, fetcher);
+  let extra: Pick<Extract<StepResult, { kind: "checkpoint" }>, "retryDelaySeconds" | "failedBatches"> = {};
+  if (step.kind === "batch") {
+    const { state: merged, ...rest } = await runBatches(claim, state, step.indices, config, fetcher);
+    next = merged;
+    extra = rest;
+  } else if (step.kind === "tags") next = await runTags(state, config, fetcher);
   else next = await runEditorial(claim, state, config, fetcher);
-  const following = nextStep(next, claim.files.length, claim.batchSize, mode);
-  return { kind: "checkpoint", state: next, progress: progressFor(next, claim, phaseOf(following)) };
+  const following = nextStep(next, claim.files, claim.batchSize, mode, parallel);
+  return { kind: "checkpoint", state: next, progress: progressFor(next, claim, phaseOf(following)), ...extra };
 }
