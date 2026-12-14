@@ -132,23 +132,19 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                   )}
 
                   <div
-                    onDragOver={
-                      dropEnabled
-                        ? (event) => {
-                            event.preventDefault();
-                            setIsDraggingOver(true);
-                          }
-                        : undefined
-                    }
+                    // preventDefault even when disabled, so a folder dropped before
+                    // choosing the owner is ignored instead of opened by the browser.
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (dropEnabled) setIsDraggingOver(true);
+                    }}
                     onDragLeave={dropEnabled ? () => setIsDraggingOver(false) : undefined}
-                    onDrop={
-                      dropEnabled
-                        ? (event) => {
-                            setIsDraggingOver(false);
-                            project.handleDrop(event);
-                          }
-                        : undefined
-                    }
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (!dropEnabled) return;
+                      setIsDraggingOver(false);
+                      project.handleDrop(event);
+                    }}
                     aria-disabled={!dropEnabled}
                     className={`flex flex-col items-center justify-center rounded-[28px] border-[1.5px] border-dashed px-5 py-10 text-center transition-colors sm:py-14 ${
                       dropEnabled

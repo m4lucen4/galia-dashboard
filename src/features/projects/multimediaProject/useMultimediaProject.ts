@@ -106,16 +106,18 @@ export const useMultimediaProject = ({
 
   const isLocked = phase === "working" || phase === "discarding";
 
-  // Closing the tab while uploading would leave a half-built draft behind.
+  // Closing the tab while a draft exists (uploading, deciding, analysing or
+  // after a failure) would leave an orphan draft behind.
+  const hasPendingDraft = phase !== "select";
   useEffect(() => {
-    if (!isLocked) return;
+    if (!hasPendingDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [isLocked]);
+  }, [hasPendingDraft]);
 
   const updateItem = (index: number, patch: Partial<PhotoItem>) =>
     setItems((previous) =>

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppDispatch } from "../../../redux/hooks";
 import {
   type CreateProjectProps,
@@ -38,6 +38,18 @@ export const useProjectDrawer = ({
   // session. While set, closing the drawer without saving deletes it (S11).
   const [multimediaDraft, setMultimediaDraft] =
     useState<ProjectDataProps | null>(null);
+
+  // Reloading or leaving the page with an unsaved multimedia draft open would
+  // leave an orphan draft behind (S11).
+  useEffect(() => {
+    if (!multimediaDraft) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [multimediaDraft]);
   const [discard, setDiscard] = useState<DiscardState>(NO_DISCARD);
 
   const handleOpenDrawer = () => {
