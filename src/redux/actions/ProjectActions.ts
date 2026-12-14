@@ -2,6 +2,7 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import { ProjectDataProps, SupabaseError, ProjectImageData } from "../../types";
 import { supabase } from "../../helpers/supabase";
 import type { RootState } from "../store";
+import i18n from "../../i18n";
 import { invokeGeneration, safeGenerationIssue } from "@/features/projects/services/publicationGeneration";
 import type { GenerationRequest } from "@/features/projects/types/publicationGeneration";
 import { removeAllProjectVideoObjects } from "@/features/projects/videos/projectVideosService";
@@ -265,14 +266,10 @@ export const discardMultimediaDraft = createAsyncThunk(
 
       return { projectId };
     } catch (error: unknown) {
-      const detail =
-        error instanceof Error
-          ? error.message
-          : typeof error === "object" && error !== null && "message" in error
-            ? String((error as { message: unknown }).message)
-            : "unknown error";
+      // The raw Supabase / Storage text is not shown to the user.
+      console.error("Error discarding draft project:", error);
       return rejectWithValue({
-        message: `Error discarding draft project: ${detail}`,
+        message: i18n.t("projects.multimedia.errors.discard"),
         status: 500,
       });
     }

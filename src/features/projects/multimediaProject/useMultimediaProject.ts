@@ -90,6 +90,9 @@ export const useMultimediaProject = ({
   // False when starting again cannot help (e.g. the daily quota is used up).
   const [canRetryAnalysis, setCanRetryAnalysis] = useState(true);
   const [discardError, setDiscardError] = useState<string | null>(null);
+  // True from the drop until the folder has been read and validated (the drop
+  // zone is disabled meanwhile, see `isReading`).
+  const [isReading, setIsReading] = useState(false);
 
   const draftRef = useRef<DraftContext | null>(null);
   const metadataRef = useRef<PhotoMetadata>({});
@@ -97,12 +100,48 @@ export const useMultimediaProject = ({
   // Incremented to cancel an in-flight polling loop (discard, unmount, new run).
   const runRef = useRef(0);
 
-  useEffect(
-    () => () => {
+  // Synchronous in-flight guard for handleDrop: `phase` only changes after the
+  // async folder read, so a second drop in between would pass a phase check.
+  const dropInFlightRef = useRef(false);
+  // True once the component unmounted: stops uploads, polling and state updates.
+  const unmountedRef = useRef(false);
+  // True while processFolder runs; it then owns the unmount cleanup, sequenced
+  // after any in-flight upload so no object is written after the discard.
+  const processingRef = useRef(false);
+  // True once the draft no longer belongs to this hook's cleanup (handed to the
+  // form, kept on purpose, or a discard is running / done).
+  const draftSettledRef = useRef(false);
+
+  /** Best-effort discard of the current draft with no UI feedback (unmount path). */
+  const discardDraftSilently = useCallback(async () => {
+    const draft = draftRef.current;
+    if (!draft || draftSettledRef.current) return;
+    draftSettledRef.current = true;
+    const result = await dispatch(
+      discardMultimediaDraft({
+        projectId: draft.projectId,
+        ownerUid: draft.ownerUid,
+      }),
+    );
+    if (discardMultimediaDraft.fulfilled.match(result)) {
+      draftRef.current = null;
+    } else {
+      console.error(
+        "Multimedia draft cleanup after unmount failed:",
+        draft.projectId,
+        result.payload,
+      );
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
       runRef.current += 1;
-    },
-    [],
-  );
+      if (!processingRef.current) void discardDraftSilently();
+    };
+  }, [discardDraftSilently]);
 
   const isLocked = phase === "working" || phase === "discarding";
 
@@ -119,16 +158,19 @@ export const useMultimediaProject = ({
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasPendingDraft]);
 
-  const updateItem = (index: number, patch: Partial<PhotoItem>) =>
+  const updateItem = (index: number, patch: Partial<PhotoItem>) => {
+    if (unmountedRef.current) return;
     setItems((previous) =>
       previous.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
+  };
 
   const finishWithPrefill = useCallback(
     (result: AnalysisResult | null) => {
       const draft = draftRef.current;
       if (!draft) return;
       runRef.current += 1;
+      draftSettledRef.current = true;
       onReady(
         buildDraftPrefill({
           projectId: draft.projectId,
@@ -146,7 +188,7 @@ export const useMultimediaProject = ({
   const startAnalysis = useCallback(
     async (stems: string[]) => {
       const draft = draftRef.current;
-      if (!draft) return;
+      if (!draft || unmountedRef.current) return;
       const run = ++runRef.current;
       const cancelled = () => runRef.current !== run;
 
@@ -221,6 +263,22 @@ export const useMultimediaProject = ({
     name: string,
     target: UserDataProps,
   ) => {
+    processingRef.current = true;
+    draftSettledRef.current = false;
+    try {
+      await runProcessFolder(files, name, target);
+    } finally {
+      processingRef.current = false;
+      // Unmounted meanwhile: the unmount cleanup deferred to us.
+      if (unmountedRef.current) await discardDraftSilently();
+    }
+  };
+
+  const runProcessFolder = async (
+    files: FolderFile[],
+    name: string,
+    target: UserDataProps,
+  ) => {
     setPhase("working");
     setFolderName(name);
     setItems(files.map(({ relativePath }) => ({ path: relativePath, status: "pending" })));
@@ -230,6 +288,7 @@ export const useMultimediaProject = ({
       addMultimediaDraft({ title: name, ownerUid: target.uid }),
     );
     if (!addMultimediaDraft.fulfilled.match(created)) {
+      if (unmountedRef.current) return;
       setItems([]);
       setPhase("select");
       setDropError(t("projects.multimedia.errors.createDraft"));
@@ -239,11 +298,14 @@ export const useMultimediaProject = ({
     const { projectId } = created.payload;
     draftRef.current = { projectId, ownerUid: target.uid, title: name };
     metadataRef.current = {};
+    stemsRef.current = [];
+    if (unmountedRef.current) return;
     const basePath = getProjectStoragePath(target.uid, projectId);
     const stems: string[] = [];
     let failed = 0;
 
     for (const [index, { file }] of files.entries()) {
+      if (unmountedRef.current) return;
       updateItem(index, { status: "processing" });
       try {
         // EXIF must be read from the original: re-encoding drops it.
@@ -269,6 +331,7 @@ export const useMultimediaProject = ({
       }
     }
 
+    if (unmountedRef.current) return;
     stemsRef.current = stems;
     if (failed === 0) {
       await startAnalysis(stems);
@@ -280,7 +343,7 @@ export const useMultimediaProject = ({
   const handleDrop = (event: React.DragEvent) => {
     event.preventDefault();
     setDropError(null);
-    if (!owner || phase !== "select") return;
+    if (!owner || phase !== "select" || dropInFlightRef.current) return;
 
     const entries = Array.from(event.dataTransfer.items);
     if (entries.length !== 1) {
@@ -295,30 +358,48 @@ export const useMultimediaProject = ({
     }
 
     const directory = entry as FileSystemDirectoryEntry;
+    // Set synchronously, before the first await, and released on every exit path.
+    dropInFlightRef.current = true;
+    setIsReading(true);
     void (async () => {
-      let files: FolderFile[];
       try {
-        files = await readDirectoryEntry(directory);
-      } catch {
-        setDropError(t("projects.multimedia.errors.readFolder"));
-        return;
+        await readAndProcess(directory, owner);
+      } finally {
+        dropInFlightRef.current = false;
+        if (!unmountedRef.current) setIsReading(false);
       }
-
-      const selection = selectFolderImages(files);
-      setSkipped(selection.skipped);
-      if (!selection.ok) {
-        setDropError(
-          selection.reason === "too_many"
-            ? t("projects.multimedia.errors.tooMany", {
-                count: selection.count,
-                max: MAX_FOLDER_IMAGES,
-              })
-            : t("projects.multimedia.errors.noImages"),
-        );
-        return;
-      }
-      await processFolder(selection.images, directory.name, owner);
     })();
+  };
+
+  const readAndProcess = async (
+    directory: FileSystemDirectoryEntry,
+    target: UserDataProps,
+  ) => {
+    let files: FolderFile[];
+    try {
+      files = await readDirectoryEntry(directory);
+    } catch {
+      if (!unmountedRef.current) {
+        setDropError(t("projects.multimedia.errors.readFolder"));
+      }
+      return;
+    }
+    if (unmountedRef.current) return;
+
+    const selection = selectFolderImages(files);
+    setSkipped(selection.skipped);
+    if (!selection.ok) {
+      setDropError(
+        selection.reason === "too_many"
+          ? t("projects.multimedia.errors.tooMany", {
+              count: selection.count,
+              max: MAX_FOLDER_IMAGES,
+            })
+          : t("projects.multimedia.errors.noImages"),
+      );
+      return;
+    }
+    await processFolder(selection.images, directory.name, target);
   };
 
   const continueWithSuccessful = () => {
@@ -339,6 +420,7 @@ export const useMultimediaProject = ({
       return;
     }
     runRef.current += 1;
+    draftSettledRef.current = true;
     setPhase("discarding");
     setDiscardError(null);
     const result = await dispatch(
@@ -352,17 +434,22 @@ export const useMultimediaProject = ({
       onFinished();
       return;
     }
+    draftSettledRef.current = false;
     const payload = result.payload as { message?: string } | undefined;
     setDiscardError(payload?.message ?? t("projects.multimedia.errors.discard"));
     setPhase("discardFailed");
   };
 
   /** Closes without deleting (only offered when the cleanup itself keeps failing). */
-  const keepDraftAndClose = () => onFinished();
+  const keepDraftAndClose = () => {
+    draftSettledRef.current = true;
+    onFinished();
+  };
 
   return {
     phase,
     isLocked,
+    isReading,
     dropError,
     folderName,
     items,

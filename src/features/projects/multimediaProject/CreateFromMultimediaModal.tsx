@@ -78,7 +78,8 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
   } = project;
 
   const hasDraft = phase !== "select";
-  const dropEnabled = phase === "select" && owner !== null;
+  const dropEnabled =
+    phase === "select" && owner !== null && !project.isReading;
   const processedCount = items.filter(
     (item) => item.status === "done" || item.status === "error",
   ).length;
@@ -146,6 +147,7 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                       project.handleDrop(event);
                     }}
                     aria-disabled={!dropEnabled}
+                    aria-busy={project.isReading}
                     className={`flex flex-col items-center justify-center rounded-[28px] border-[1.5px] border-dashed px-5 py-10 text-center transition-colors sm:py-14 ${
                       dropEnabled
                         ? isDraggingOver
