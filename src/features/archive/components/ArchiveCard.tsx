@@ -1,10 +1,5 @@
 import type { ArchivePhoto } from "../../../redux/actions/ArchiveActions";
-
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-
-export function photoUrl(photo: ArchivePhoto, token: string, size = "baja_ma"): string {
-  return `${SUPABASE_URL}/functions/v1/serve-photo?id=${photo.id}&size=${size}&token=${token}`;
-}
+import { archivePhotoUrl } from "../../../helpers/archivePhotoUrl";
 
 interface ArchiveCardProps {
   photo: ArchivePhoto;
@@ -22,7 +17,7 @@ export function ArchiveCard({ photo, token, onClick }: ArchiveCardProps) {
       {/* Thumbnail */}
       <div className="relative overflow-hidden rounded-xl bg-gray-100 aspect-[4/3] border border-gray-200 shadow-sm group-hover:shadow-md transition-shadow duration-300">
         <img
-          src={photoUrl(photo, token)}
+          src={archivePhotoUrl(photo, token)}
           alt={photo.filename}
           loading="lazy"
           className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
