@@ -1,19 +1,19 @@
-# Project photo analysis (multimedia pipeline, S4 / S7 / S10 / S13 / S14)
+# Project photo analysis (multimedia pipeline, S4 / S7 / S10 / S13 / S14 / S15 / S16)
 
 Server-side Anthropic vision analysis of the `baja` images of a project created from the browser pipeline (spec: `odd/tasks/multimedia-project-pipeline.md`). It replaces Gemini + Claude of `synology/photo_processor/ai_analyzer.py` and follows the publication-generation pattern: durable job row, service-only RPCs, worker with leases, wake via `waitUntil`.
 
 | Piece | Path |
 |---|---|
-| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` (applied), then `supabase/migrations/20261214174739_project_photo_storage.sql` (`projects.photo_storage`, add mode; apply it **before** deploying the functions that send `mode`) |
+| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` (applied), then `supabase/migrations/20261214174739_project_photo_storage.sql` (`projects.photo_storage`, add mode; apply it **before** deploying the functions that send `mode`; applied), then `supabase/migrations/20261215100000_project_photo_storage_none.sql` (`photo_storage = 'none'`, `suggestTitle`; apply it **before** deploying the functions that send `suggestTitle` and before the frontend writes `'none'`) |
 | Entry function | `supabase/functions/analyze-project-photos` |
 | Worker function | `supabase/functions/process-project-photo-analysis` |
 | Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store,-errors}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
 
 Nothing is deployed or applied by this change.
 
-## Storage projects and `projects.photo_storage` (S13)
+## Storage projects and `projects.photo_storage` (S13, S15)
 
-`public.projects.photo_storage text null`, check `in ('nas', 'storage')`. A project created from multimedia is a **Storage project** (`'storage'`, written by the client in the draft insert; owner/admin already may insert/update `projects`, RLS untouched). `null` / `'nas'` = legacy NAS behaviour. The migration backfills `'storage'` for every project that has at least one `project_photos` row with `storage_base_path` not null; all others stay `null`. A Storage project is edited and deleted against Supabase only (frontend routing, T11).
+`public.projects.photo_storage text null`, check `projects_photo_storage_check` `in ('nas', 'storage', 'none')` (`'none'` added by `20261215100000`; the migration drops and recreates the constraint, no backfill). A project created from multimedia is a **Storage project** (`'storage'`, written by the client in the draft insert; owner/admin already may insert/update `projects`, RLS untouched; `projects` uses per-column INSERT grants and `grant insert (photo_storage)` already exists since `20261214174739`). A project created "desde cero" (S15) is `'none'`: it only manages publication images, no reportage photo manager and no NAS. `null` / `'nas'` = legacy NAS behaviour. The analysis only cares about `'storage'`: `mode: "add"` on `'none'` (or `'nas'` / `null`) is `422 invalid_project`; `create` mode has no `photo_storage` requirement. The migration backfills `'storage'` for every project that has at least one `project_photos` row with `storage_base_path` not null; all others stay `null`. A Storage project is edited and deleted against Supabase only (frontend routing, T11).
 
 ## Modes: create and add (S14)
 
@@ -42,19 +42,21 @@ Files live in the public `user-media` bucket at `{ownerUid}/proyectos/{projectId
 `POST /functions/v1/analyze-project-photos` with the user's `Authorization: Bearer <access token>`:
 
 ```json
-{ "projectId": 123, "fileStems": ["123-4567-001", "123-4567-002"], "mode": "create" }
+{ "projectId": 123, "fileStems": ["123-4567-001", "123-4567-002"], "mode": "create", "suggestTitle": true }
 ```
 
 `mode` is optional: `"create"` (default, unchanged behaviour) or `"add"` (see "Modes"); any other value → `400 invalid_request`.
+
+`suggestTitle` is optional, boolean, default `false` (S16: loose images have no folder name, so the AI suggests the project title). Anything that is not a boolean → `400 invalid_request`; `true` together with `mode: "add"` → `400 invalid_request` (a title is an output of the create-mode editorial step; add mode has none). `suggestTitle: false` with `add` is accepted (it is the default). See "Suggested title" below.
 
 - `projectId`: positive integer (number or numeric string).
 - `fileStems`: 1–100 unique stems without extension, `[A-Za-z0-9_-]{1,120}`, in upload order.
 - Caller must be the project owner or an `admin` (`userData.role`); otherwise `403 forbidden`.
 - Before anything is enqueued the entry checks the worker configuration (`ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret, https `SUPABASE_URL`); if something is missing/malformed it answers `503 analysis_not_ready` and **creates no job** (the missing variable name is logged, never returned).
-- If the project already has a `queued`/`running` job for the same stems, that job is returned (`reused: true`, not counted by the quota). Every accepted call, reused or new, re-wakes the worker, so calling the entry again recovers a lost wake.
-- Different stems while a job is active → `409 conflict`, **unless that job is stale** (no `updated_at` change for 4 min and its lease expired over 1 min ago): the stale job is failed with `lease_expired` and the new job is enqueued.
+- If the project already has a `queued`/`running` job for the same stems, mode **and `suggestTitle`**, that job is returned (`reused: true`, not counted by the quota). Every accepted call, reused or new, re-wakes the worker, so calling the entry again recovers a lost wake.
+- Different stems, mode or `suggestTitle` while a job is active → `409 conflict` (the client keeps `suggestTitle` constant for the same set of images, so a mismatch means two different requests racing), **unless that job is stale** (no `updated_at` change for 4 min and its lease expired over 1 min ago): the stale job is failed with `lease_expired` and the new job is enqueued.
 - Quota: non-admin requesters get at most `PROJECT_PHOTO_ANALYSIS_DAILY_LIMIT` (default 10) new jobs per rolling 24 h (counted by `requested_by`, enforced inside the start RPC); admins are exempt. Beyond it → `429 quota_exceeded`.
-- Resume: a new job for the same project with the **same stems and batch size** as a job that failed in the last 24 h (any code but `project_changed`) starts from that job's completed batches / tags (`resumedBatches` in the response, `progress.batchesDone` already set). Nothing is analysed twice.
+- Resume: a new job for the same project with the **same stems, batch size and mode** as a job that failed in the last 24 h (any code but `project_changed`) starts from that job's completed batches / tags (`resumedBatches` in the response, `progress.batchesDone` already set). Nothing is analysed twice. `suggestTitle` is **not** part of the resume key: if it differs from the failed job's, the photo batches and tags are still carried but the editorial output (`descripcion`, `heroica`, `titulo`) is dropped, so the (single, cheap) editorial step runs again with the matching prompt; with the same flag the editorial output, including the title, is kept.
 
 Response `200`:
 
@@ -64,7 +66,13 @@ Response `200`:
 
 Errors share the publication-generation body `{ code, message, retryable }` (Spanish `message`): `invalid_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `invalid_project` 422 (project without owner, or `mode: "add"` on a project whose `photo_storage` is not `'storage'`; message "Este proyecto no admite el análisis de fotografías."), `too_many_photos` 422 (add mode, project would exceed 100 photos; message "Un proyecto admite como máximo 100 fotografías. Elimina alguna antes de añadir más.", not retryable), `quota_exceeded` 429 (not retryable until the window frees), `not_ready` 503, `analysis_not_ready` 503 (retryable), `internal_error` 500. The existence of the images is not checked at start; a missing file fails the job with `image_unavailable`.
 
-Supabase JS: `supabase.functions.invoke("analyze-project-photos", { body: { projectId, fileStems, mode } })` (`mode` omitted for create).
+Supabase JS: `supabase.functions.invoke("analyze-project-photos", { body: { projectId, fileStems, mode, suggestTitle } })` (`mode` omitted for create; `suggestTitle` omitted or `false` for a folder drop).
+
+### Suggested title (S16, create mode)
+
+With `suggestTitle: true` the **same** editorial call that writes the description and picks the heroica also returns a project title (no extra provider call, same retries). The request is the plain editorial request plus a `titulo` field in the prompt and the JSON schema; with `false` the request is byte-for-byte the previous one and `result` has no `titulo` key. The flag is stored in the job (`project_photo_analysis_jobs.suggest_title boolean not null default false`, **not** browser-readable: it has no column grant), returned to the worker by `claim` (`suggestTitle`), so retries, lease takeovers and resume keep it.
+
+The model is asked for a Spanish title, at most 80 characters, no quotes, no trailing period, descriptive of the architecture, without invented proper names or places unless visible. The worker then cleans it (collapses whitespace, strips surrounding quotes and trailing periods) and validates it: non-empty and ≤ 80 characters (never truncated). **An invalid title never fails the job**: `titulo` is just omitted from `result` (the frontend falls back to an empty, editable title) while the description, tags, heroica and rows are written as usual. `project_photo_analysis_complete` additionally rejects (`invalid_response`) a `titulo` that is present on a job without `suggest_title`, is not a string, has leading/trailing blanks or is not 1–80 characters. The title is not written to `projects.title` (as for the description, the dashboard prefills the form from `result`).
 
 ## Poll the job
 
@@ -112,6 +120,7 @@ Description retries: when the text is outside 250–400 words the step checkpoin
 ```json
 {
   "descripcion": "Texto editorial en español, 250-400 palabras…",
+  "titulo": "Vivienda de hormigón con patio central",
   "tags": ["vivienda", "hormigón", "… 8 to 15, deduplicated"],
   "heroica": "123-4567-004.jpg",
   "model": "claude-sonnet-5-5",
@@ -131,7 +140,7 @@ Description retries: when the text is outside 250–400 words the step checkpoin
 }
 ```
 
-`foto_tags` has one entry per requested stem, in request order, with the same fields as the `FotoTag` of the old NAS flow (+ `supabase_url`). Guarantees: exactly one `heroica`; `principal` count = clamp(round(20 % of photos), 3, 8), reduced to `photos − 1` for projects under 4 photos; the rest `apoyo`; `descripcion` has 250–400 words (otherwise the job fails with `description_failed`, never `succeeded` with an empty text); `iluminacion`, `tipo_plano` and `atmosfera_mood` only contain canonical values (others are dropped).
+`titulo` is present **only** when the job was started with `suggestTitle: true` and the model's title passed validation (see "Suggested title"); otherwise the key does not exist. `foto_tags` has one entry per requested stem, in request order, with the same fields as the `FotoTag` of the old NAS flow (+ `supabase_url`). Guarantees: exactly one `heroica`; `principal` count = clamp(round(20 % of photos), 3, 8), reduced to `photos − 1` for projects under 4 photos; the rest `apoyo`; `descripcion` has 250–400 words (otherwise the job fails with `description_failed`, never `succeeded` with an empty text); `iluminacion`, `tipo_plano` and `atmosfera_mood` only contain canonical values (others are dropped).
 
 ### Add-mode result
 
@@ -158,7 +167,7 @@ The same transaction that sets `status = 'succeeded'` upserts one `project_photo
    - Add mode runs only **photos** and **saving** (`nextStep` returns `complete` right after the last batch; `buildAddResult`). The claim carries `mode`; a claim without it (rows claimed before the migration) is treated as `create`.
    - **photos**: images are downloaded with a hard cap (see below); batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags.
    - **tags**: candidates are deduplicated (case/accent-insensitive); if 8–15 remain they are used as is, otherwise Claude consolidates them (text only). Final set capped at 15 and topped up to 8 from the candidates.
-   - **description**: ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them.
+   - **description**: ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them and, when the job has `suggestTitle`, a project title (`EDITORIAL_TITLE_PROMPT` / `EDITORIAL_TITLE_SCHEMA`).
    - **saving**: ratings assigned in code (heroica, then principales by score, rest apoyo) and `project_photo_analysis_complete` writes rows + result atomically.
 3. Image download is capped at 5 MB per image: `Content-Length` is checked before reading and, when absent or wrong, the stream is aborted as soon as it passes the cap. An oversized image fails the job with `image_too_large` naming the file. Nothing larger than the cap is ever buffered.
 4. A crashed worker leaves an expired lease; the next claim retakes the step (max 3 takeovers per step, then `lease_expired`).
@@ -183,8 +192,8 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 
 ## Deployment notes (not done here)
 
-- Apply both migrations in order (`20261214170429` is already applied in production; apply `20261214174739_project_photo_storage.sql` next), then deploy both functions. `start()` is recreated with a trailing `p_mode text default 'create'`; the entry only sends `p_mode` for `add`, so create calls also work against the pre-migration database.
-- Deploy order for add mode: migration → functions → frontend. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
+- Apply the migrations in order (`20261214170429` and `20261214174739` are already applied in production; apply `20261215100000_project_photo_storage_none.sql` next), then deploy both functions. `start()` is recreated each time with a trailing defaulted parameter (`p_mode text default 'create'`, then `p_suggest_title boolean default false`, the previous overload being dropped so PostgREST resolves one function); the entry only sends `p_mode` for `add` and `p_suggest_title` for `true`, so plain create calls also work against an older database.
+- Deploy order: migration → functions → frontend (the frontend inserts `photo_storage = 'none'` and sends `suggestTitle`; without the migration the first fails the check constraint and the second a missing RPC parameter). The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
 - The entry refuses to enqueue (`503 analysis_not_ready`) unless `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret and an https `SUPABASE_URL` are set: provision them **before** exposing the feature.
 - Edge wall-clock: a step can take up to ~110 s (see "Time budget"); the plan's function timeout must be at least 150 s.

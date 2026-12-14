@@ -5,8 +5,8 @@ import { ANTHROPIC_MESSAGES_URL, ANTHROPIC_VERSION, extractMessagesText, MESSAGE
 import { sanitizeDiagnostic } from "./publication-generation-diagnostics.ts";
 import { GenerationError } from "./publication-generation-errors.ts";
 import {
-  ATMOSFERA_MOOD, BATCH_PROMPT, BATCH_SCHEMA, EDITORIAL_PROMPT, EDITORIAL_SCHEMA, ILUMINACION, TAGS_PROMPT,
-  TAGS_SCHEMA, TIPO_PLANO,
+  ATMOSFERA_MOOD, BATCH_PROMPT, BATCH_SCHEMA, EDITORIAL_PROMPT, EDITORIAL_SCHEMA, EDITORIAL_TITLE_PROMPT,
+  EDITORIAL_TITLE_SCHEMA, ILUMINACION, TAGS_PROMPT, TAGS_SCHEMA, TIPO_PLANO, TITLE_MAX_CHARS,
 } from "./project-photo-analysis-prompts.ts";
 import type { AnalysisClaim, AnalysisMode, ImageSource } from "./project-photo-analysis-store.ts";
 
@@ -44,6 +44,8 @@ export interface AnalysisRequest {
   fileStems: string[];
   /** "create" (default, whole project) or "add" (only the new photos of a Storage project). */
   mode: AnalysisMode;
+  /** Create mode only: the editorial step also returns a project title (`result.titulo`). Default false. */
+  suggestTitle: boolean;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -53,7 +55,7 @@ function record(value: unknown): value is Record<string, unknown> {
 const stemPattern = /^[A-Za-z0-9_-]{1,120}$/u;
 
 export function parseAnalysisRequest(value: unknown): AnalysisRequest {
-  if (!record(value) || Object.keys(value).some((key) => !["projectId", "fileStems", "mode"].includes(key))) {
+  if (!record(value) || Object.keys(value).some((key) => !["projectId", "fileStems", "mode", "suggestTitle"].includes(key))) {
     throw new GenerationError("invalid_request");
   }
   const id = typeof value.projectId === "number" && Number.isSafeInteger(value.projectId)
@@ -70,7 +72,13 @@ export function parseAnalysisRequest(value: unknown): AnalysisRequest {
   if (value.mode !== undefined && value.mode !== "create" && value.mode !== "add") {
     throw new GenerationError("invalid_request");
   }
-  return { projectId: id, fileStems: stems as string[], mode: value.mode ?? "create" };
+  if (value.suggestTitle !== undefined && typeof value.suggestTitle !== "boolean") {
+    throw new GenerationError("invalid_request");
+  }
+  const mode: AnalysisMode = value.mode ?? "create";
+  // A title is an output of the create-mode editorial step; add mode has none.
+  if (mode === "add" && value.suggestTitle === true) throw new GenerationError("invalid_request");
+  return { projectId: id, fileStems: stems as string[], mode, suggestTitle: value.suggestTitle === true };
 }
 
 // ---------------------------------------------------------------- errors
@@ -199,6 +207,8 @@ export interface AnalysisState {
   tags?: string[];
   heroica?: string;
   descripcion?: string;
+  /** Suggested project title (only when the job asked for one and the model's title was valid). */
+  titulo?: string;
   model?: string;
   // Description retries: corrective feedback for the next prompt (persisted across claims).
   descriptionAttempts?: number;
@@ -220,6 +230,8 @@ type FotoTag = Omit<PhotoTags, "puntuacion"> & { rating: "heroica" | "principal"
 
 export interface AnalysisResult {
   descripcion: string;
+  /** Present only for jobs started with suggestTitle and only when the title passed validation. */
+  titulo?: string;
   tags: string[];
   heroica: string;
   model: string;
@@ -249,6 +261,7 @@ export function readState(raw: unknown): AnalysisState {
     ...(Array.isArray(source.tags) ? { tags: source.tags.filter((tag): tag is string => typeof tag === "string") } : {}),
     ...(typeof source.heroica === "string" ? { heroica: source.heroica } : {}),
     ...(typeof source.descripcion === "string" ? { descripcion: source.descripcion } : {}),
+    ...(typeof source.titulo === "string" ? { titulo: source.titulo } : {}),
     ...(typeof source.model === "string" ? { model: source.model } : {}),
     ...(typeof source.descriptionAttempts === "number" && Number.isInteger(source.descriptionAttempts) &&
       source.descriptionAttempts >= 0 ? { descriptionAttempts: source.descriptionAttempts } : {}),
@@ -605,6 +618,8 @@ export function buildResult(state: AnalysisState, files: string[], claim: Analys
   const ratings = assignRatings(state.photos, heroica);
   return {
     descripcion: state.descripcion,
+    // Only when requested; an invalid title was never stored, so the key is simply absent.
+    ...(claim.suggestTitle === true && state.titulo ? { titulo: state.titulo } : {}),
     tags: state.tags,
     heroica,
     model: state.model ?? config.model,
@@ -687,6 +702,17 @@ async function runTags(state: AnalysisState, config: RunConfig, fetcher: typeof 
   return { ...state, tags };
 }
 
+// Project title from the editorial answer: whitespace collapsed, surrounding quotes and trailing
+// periods removed (style rules the model sometimes breaks), then validated: non-empty and at
+// most TITLE_MAX_CHARS characters. Anything else -> null (never truncated, never fails the job).
+export function cleanTitle(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const title = value.replace(/\s+/gu, " ").trim()
+    .replace(/^["'“”‘’«»]+|["'“”‘’«»]+$/gu, "").trim()
+    .replace(/\.+$/u, "").trim();
+  return title.length > 0 && [...title].length <= TITLE_MAX_CHARS ? title : null;
+}
+
 export function wordCount(value: string): number {
   return words(value);
 }
@@ -713,6 +739,7 @@ export function correctionFor(feedback: AnalysisState["descriptionFeedback"]): R
 async function runEditorial(
   claim: AnalysisClaim, state: AnalysisState, config: RunConfig, fetcher: typeof fetch,
 ): Promise<AnalysisState> {
+  const suggestTitle = claim.suggestTitle === true;
   const candidates = rankPhotos(state.photos).slice(0, EDITORIAL_IMAGES);
   const stems = candidates.map((photo) => photo.filename.replace(/\.jpg$/u, ""));
   const content = [
@@ -726,7 +753,13 @@ async function runEditorial(
   let response;
   try {
     response = await sendVision(
-      { model: config.model, system: EDITORIAL_PROMPT, content, schema: EDITORIAL_SCHEMA, maxTokens: MAX_OUTPUT_TOKENS },
+      {
+        model: config.model,
+        system: suggestTitle ? EDITORIAL_TITLE_PROMPT : EDITORIAL_PROMPT,
+        content,
+        schema: suggestTitle ? EDITORIAL_TITLE_SCHEMA : EDITORIAL_SCHEMA,
+        maxTokens: MAX_OUTPUT_TOKENS,
+      },
       config.apiKey, VISION_TIMEOUT_MS, fetcher,
     );
   } catch (error) {
@@ -753,6 +786,9 @@ async function runEditorial(
   // The model picks among the shown candidates; anything else falls back to the top score.
   const heroica = candidates.some((photo) => photo.filename === chosen) ? chosen : candidates[0].filename;
   const done: AnalysisState = { ...state, heroica, descripcion, model: response.model };
+  // An invalid title never fails the job: it is simply omitted (the client keeps an empty title).
+  const titulo = suggestTitle ? cleanTitle(data.titulo) : null;
+  if (titulo) done.titulo = titulo; else delete done.titulo;
   delete done.descriptionFeedback;
   delete done.descriptionAttempts;
   return done;

@@ -43,6 +43,8 @@ export interface AnalysisClaim {
   progress: Record<string, unknown>;
   /** Absent on rows claimed before the mode migration: treated as 'create'. */
   mode?: AnalysisMode;
+  /** Create mode: the editorial step also returns a title. Absent before the title migration: false. */
+  suggestTitle?: boolean;
 }
 
 function required(env: Environment, key: string): string {
@@ -127,14 +129,16 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
   }
 
   return {
-    // p_mode is only sent for 'add': create calls keep the exact pre-migration payload.
+    // p_mode is only sent for 'add' and p_suggest_title only when true: plain create calls keep the
+    // exact pre-migration payload (they also work against a database without the newer migrations).
     start(
       actor: string, projectId: string, files: string[], model: string, batchSize: number, dailyLimit: number,
-      mode: AnalysisMode = "create",
+      mode: AnalysisMode = "create", suggestTitle = false,
     ) {
       return rpc<StartSummary>("start", {
         p_actor: actor, p_project: projectId, p_files: files, p_model: model, p_batch_size: batchSize,
         p_daily_limit: dailyLimit, ...(mode === "add" ? { p_mode: mode } : {}),
+        ...(suggestTitle ? { p_suggest_title: true } : {}),
       });
     },
     claim() { return rpc<AnalysisClaim | null>("claim"); },

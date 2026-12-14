@@ -92,6 +92,27 @@ REGLAS:
 - No inventes datos que las fotos no muestren (autores, lugares, fechas, premios).
 - Responde ÚNICAMENTE con el JSON.`;
 
+// Editorial prompt when the client asked for a project title (create mode, suggestTitle: true;
+// used for loose images, which have no folder name). Same text as EDITORIAL_PROMPT plus the
+// "titulo" field and its rules; without suggestTitle the plain EDITORIAL_PROMPT is sent unchanged.
+export const TITLE_MAX_CHARS = 80;
+
+export const EDITORIAL_TITLE_PROMPT = EDITORIAL_PROMPT
+  .replace(
+    "elige la foto heroica y genera una descripción editorial.",
+    "elige la foto heroica, genera una descripción editorial y propón un título para el proyecto.",
+  )
+  .replace(
+    `  "descripcion": "4-5`,
+    `  "titulo": "Título del proyecto en ESPAÑOL, conciso (máximo ${TITLE_MAX_CHARS} caracteres), descriptivo de la arquitectura que se ve (tipología, rasgo principal, material o relación con el entorno). Sin comillas, sin punto final, sin 'Proyecto de'. No inventes nombres propios ni lugares salvo que sean claramente visibles en las fotos.",
+  "descripcion": "4-5`,
+  )
+  .replace(
+    "- Responde ÚNICAMENTE con el JSON.",
+    `- titulo: máximo ${TITLE_MAX_CHARS} caracteres, en español, sin comillas ni punto final; descriptivo, no inventes autores, lugares ni nombres propios.
+- Responde ÚNICAMENTE con el JSON.`,
+  );
+
 const stringArray = { type: "array", items: { type: "string" } };
 
 export const BATCH_SCHEMA = {
@@ -135,5 +156,12 @@ export const EDITORIAL_SCHEMA = {
   type: "object",
   properties: { foto_heroica: { type: "string" }, descripcion: { type: "string" } },
   required: ["foto_heroica", "descripcion"],
+  additionalProperties: false,
+};
+
+export const EDITORIAL_TITLE_SCHEMA = {
+  type: "object",
+  properties: { foto_heroica: { type: "string" }, titulo: { type: "string" }, descripcion: { type: "string" } },
+  required: ["foto_heroica", "titulo", "descripcion"],
   additionalProperties: false,
 };
