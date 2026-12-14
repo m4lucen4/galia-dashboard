@@ -1080,6 +1080,9 @@
     "loadingFolders": "Carregant carpetes...",
     "folderLoadError": "No s'han pogut carregar les carpetes. Tanca aquest diàleg i torna-ho a provar.",
     "noSubfolders": "No hi ha subcarpetes en aquesta ubicació.",
+    "deleteFailedTitle": "No s'han pogut eliminar els elements",
+    "deleteFailed": "No s'han pogut eliminar els elements. Torna-ho a provar.",
+    "deleteBlockedByProject": "Aquestes fotos pertanyen al projecte «{{title}}». Elimina el projecte per esborrar-les.",
     "moveFailedTitle": "No s'han pogut moure les imatges",
     "moveErrors": {
       "referenced": "Una o més imatges estan vinculades a un projecte i no es poden moure.",

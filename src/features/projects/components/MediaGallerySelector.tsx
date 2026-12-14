@@ -68,6 +68,7 @@ export const MediaGallerySelector: React.FC<MediaGallerySelectorProps> = ({
   const [showUploader, setShowUploader] = useState(false);
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileItemType | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     path: string;
     type: "file" | "folder";
@@ -170,12 +171,21 @@ export const MediaGallerySelector: React.FC<MediaGallerySelectorProps> = ({
 
   const handleDeleteConfirm = async () => {
     if (!user || !deleteTarget) return;
-    await dispatch(
+    const result = await dispatch(
       deleteItems({
         userId: user.id,
         items: [{ path: deleteTarget.path, type: deleteTarget.type }],
       }),
     );
+    if (deleteItems.rejected.match(result)) {
+      setDeleteError(
+        typeof result.payload === "string"
+          ? result.payload
+          : t("multimedia.deleteFailed"),
+      );
+      setDeleteTarget(null);
+      return;
+    }
     // Remove from selection if deleted
     if (deleteTarget.type === "file") {
       setSelectedImages((prev) =>
@@ -478,6 +488,14 @@ export const MediaGallerySelector: React.FC<MediaGallerySelectorProps> = ({
           icon={TrashIcon}
           iconClassName="size-6 text-white"
           disabledConfirmButton={deleteLoading}
+        />
+      )}
+
+      {deleteError && (
+        <Alert
+          title={t("multimedia.deleteFailedTitle")}
+          description={deleteError}
+          onAccept={() => setDeleteError(null)}
         />
       )}
 

@@ -1088,6 +1088,9 @@
     "loadingFolders": "Cargando carpetas...",
     "folderLoadError": "No se han podido cargar las carpetas. Cierra y vuelve a intentarlo.",
     "noSubfolders": "No hay subcarpetas en esta ubicación.",
+    "deleteFailedTitle": "No se han podido eliminar los elementos",
+    "deleteFailed": "No se han podido eliminar los elementos. Vuelve a intentarlo.",
+    "deleteBlockedByProject": "Estas fotos pertenecen al proyecto «{{title}}». Elimina el proyecto para borrarlas.",
     "moveFailedTitle": "No se han podido mover las imágenes",
     "moveErrors": {
       "referenced": "Una o más imágenes están vinculadas a un proyecto y no se pueden mover.",

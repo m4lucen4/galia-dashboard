@@ -1,9 +1,11 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { supabase } from "../../helpers/supabase";
+import i18n from "../../i18n";
 import { FileItem, FolderItem, UploadProgress } from "../../types";
 
 const BUCKET_NAME = "user-media";
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const PROJECTS_ROOT_SEGMENT = "proyectos";
 
 type MoveMediaRollbackFailure = {
   status: "partial" | "failed";
@@ -205,6 +207,46 @@ export const uploadFiles = createAsyncThunk(
   }
 );
 
+// Returns the title of the first existing project whose photos are inside the
+// given items (`/proyectos/{projectId}/...` or the `/proyectos` root), or null.
+// Orphan folders (project already deleted) are not protected.
+async function findProtectingProjectTitle(
+  userId: string,
+  items: { path: string; type: "file" | "folder" }[]
+): Promise<string | null> {
+  const projectIds = new Set<string>();
+
+  for (const item of items) {
+    const segments = item.path.split("/").filter(Boolean);
+    if (segments[0] !== PROJECTS_ROOT_SEGMENT) continue;
+
+    if (segments.length > 1) {
+      projectIds.add(segments[1]);
+    } else if (item.type === "folder") {
+      const { data: children, error } = await supabase.storage
+        .from(BUCKET_NAME)
+        .list(`${userId}/${PROJECTS_ROOT_SEGMENT}`, { limit: 10000 });
+      if (error) throw error;
+      for (const child of children ?? []) {
+        if (child.id === null) projectIds.add(child.name);
+      }
+    }
+  }
+
+  // projects.id is a bigint: any other folder name cannot match a project.
+  const numericIds = [...projectIds].filter((id) => /^\d+$/.test(id));
+  if (numericIds.length === 0) return null;
+
+  const { data, error } = await supabase
+    .from("projects")
+    .select("id, title")
+    .in("id", numericIds)
+    .limit(1);
+  if (error) throw error;
+
+  return data && data.length > 0 ? (data[0].title as string) ?? "" : null;
+}
+
 export const deleteItems = createAsyncThunk(
   "multimedia/deleteItems",
   async (
@@ -218,6 +260,13 @@ export const deleteItems = createAsyncThunk(
     { rejectWithValue }
   ) => {
     try {
+      const protectingTitle = await findProtectingProjectTitle(userId, items);
+      if (protectingTitle !== null) {
+        return rejectWithValue(
+          i18n.t("multimedia.deleteBlockedByProject", { title: protectingTitle })
+        );
+      }
+
       const filesToDelete: string[] = [];
 
       for (const item of items) {

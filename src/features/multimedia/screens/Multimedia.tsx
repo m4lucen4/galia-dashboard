@@ -66,6 +66,7 @@ export const Multimedia = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showMoveDestination, setShowMoveDestination] = useState(false);
   const [moveFailure, setMoveFailure] = useState<MoveMediaFailure | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [showUploadError, setShowUploadError] = useState(false);
   const [uploadErrorFileName, setUploadErrorFileName] = useState<string>("");
   const [optimizationPreset, setOptimizationPreset] =
@@ -139,8 +140,17 @@ export const Multimedia = () => {
       };
     });
 
-    await dispatch(deleteItems({ userId: user.id, items: itemsToDelete }));
+    const result = await dispatch(
+      deleteItems({ userId: user.id, items: itemsToDelete }),
+    );
     setShowDeleteConfirm(false);
+    if (deleteItems.rejected.match(result)) {
+      setDeleteError(
+        typeof result.payload === "string"
+          ? result.payload
+          : t("multimedia.deleteFailed"),
+      );
+    }
   };
 
   const handleDeleteCancel = () => {
@@ -325,6 +335,14 @@ export const Multimedia = () => {
           title="Error en la subida de imagen"
           description={`Hay un problema en la subida de la imagen ${uploadErrorFileName}, asegúrese que tiene un tamaño válido y el nombre del archivo no tiene caracteres especiales`}
           onAccept={() => setShowUploadError(false)}
+        />
+      )}
+
+      {deleteError && (
+        <Alert
+          title={t("multimedia.deleteFailedTitle")}
+          description={deleteError}
+          onAccept={() => setDeleteError(null)}
         />
       )}
 

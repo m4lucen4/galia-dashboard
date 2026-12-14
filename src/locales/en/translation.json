@@ -1079,6 +1079,9 @@
     "loadingFolders": "Loading folders...",
     "folderLoadError": "Folders could not be loaded. Close this dialog and try again.",
     "noSubfolders": "There are no subfolders in this location.",
+    "deleteFailedTitle": "Items could not be deleted",
+    "deleteFailed": "Items could not be deleted. Please try again.",
+    "deleteBlockedByProject": "These photos belong to the project “{{title}}”. Delete the project to remove them.",
     "moveFailedTitle": "Images could not be moved",
     "moveErrors": {
       "referenced": "One or more images are linked to a project and cannot be moved.",
