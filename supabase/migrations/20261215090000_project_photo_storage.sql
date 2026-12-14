@@ -17,6 +17,11 @@ alter table public.projects
   add column if not exists photo_storage text
   constraint projects_photo_storage_check check (photo_storage in ('nas', 'storage'));
 
+-- 20261109000200_project_authority_guard revoked table-level INSERT on projects and
+-- granted it per column (snapshot of the columns that existed then). A new column
+-- needs its own grant, or the multimedia draft insert fails with 42501.
+grant insert (photo_storage) on public.projects to authenticated;
+
 -- Projects that already hold Storage-backed photos (created by the multimedia flow).
 -- Everything else stays null (legacy NAS behaviour). RLS on projects is untouched; the
 -- client writes the column in the draft insert.
