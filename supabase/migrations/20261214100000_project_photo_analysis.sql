@@ -12,8 +12,8 @@ begin;
 -- bucket. NAS rows keep nas_base_path; exactly one of the two is expected.
 alter table public.project_photos add column if not exists storage_base_path text;
 
--- project_photos.project_id has no index today (analysis and archive filter by it).
--- Intentionally NO foreign key: legacy rows may reference deleted projects.
+-- project_photos.project_id has no index today (analysis, archive and the existing
+-- project_photos_project_id_fkey ON DELETE CASCADE all filter by it).
 create index if not exists project_photos_project_id_idx
   on public.project_photos (project_id);
 
@@ -251,11 +251,16 @@ create function public.project_photo_analysis_complete(
 declare
   v_job public.project_photo_analysis_jobs%rowtype;
   v_owner uuid;
+  v_project bigint;
 begin
+  -- Lock order matches start(): project first, then job, so a concurrent start or
+  -- project delete cannot deadlock with completion.
+  select j.project_id into v_project from public.project_photo_analysis_jobs j where j.id = p_job;
+  if not found then return false; end if;
+  select p."user" into v_owner from public.projects p where p.id = v_project for share;
   select * into v_job from public.project_photo_analysis_jobs
     where id = p_job and lease_token = p_token and status = 'running' for update;
   if not found then return false; end if;
-  select p."user" into v_owner from public.projects p where p.id = v_job.project_id for share;
   if v_owner is distinct from v_job.owner_id then
     update public.project_photo_analysis_jobs set status = 'failed', error_code = 'project_changed',
       error = 'El proyecto se ha eliminado o ha cambiado de propietario.', batch_state = '{}'::jsonb,

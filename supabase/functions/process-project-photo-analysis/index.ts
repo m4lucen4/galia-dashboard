@@ -37,8 +37,10 @@ export function createHandler(
       let outcome: Outcome = { kind: "done" };
 
       const handleClaim = async (claim: AnalysisClaim): Promise<Outcome> => {
+        let writing = false;
         try {
           const step = await runStep(claim, config, fetcher);
+          writing = true;
           if (step.kind === "complete") {
             // Rows and result commit atomically inside the RPC; false means fenced.
             return await store.complete(claim, step.result as unknown as Record<string, unknown>)
@@ -47,8 +49,11 @@ export function createHandler(
           return await store.checkpoint(claim, step.state as unknown as Record<string, unknown>, step.progress)
             ? { kind: "continue" } : { kind: "fenced" };
         } catch (error) {
-          const failure = toStepError(error);
-          // A failed/ambiguous write is NOT compensated: the lease expires and a later claim recovers.
+          // A failed checkpoint/complete write (network blip, timeout, deadlock) is
+          // transient: requeue the step instead of failing the job for good.
+          const failure = writing
+            ? { code: "internal_error" as const, retry: true }
+            : toStepError(error);
           const ok = await store.fail(claim, failure.code, stepMessages[failure.code], failure.retry);
           if (!ok) return { kind: "fenced" };
           // The SQL fails the job for good once a step has used its 3 attempts.

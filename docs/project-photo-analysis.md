@@ -89,7 +89,7 @@ Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job 
 
 ## Rows written on success
 
-The same transaction that sets `status = 'succeeded'` upserts one `project_photos` row per photo: `project_id`, `filename` (`{stem}.jpg`), `description` = `descripcion_corta`, the five tag arrays, `rating` (`heroica` 10, `principal` 7, `apoyo` null), `storage_base_path`, `supabase_url` (public URL of `baja`). `tags` is not written (as in the NAS flow). Conflict target `(project_id, storage_base_path, filename)` (partial unique index) makes retries idempotent. `project_photos.project_id` has an index but no FK (legacy rows may be orphaned). The project's description/tags/title are **not** touched: the dashboard prefills the form from `result`. Deleting the project (S11) cascades to its jobs; `project_photos` rows are deleted by the client.
+The same transaction that sets `status = 'succeeded'` upserts one `project_photos` row per photo: `project_id`, `filename` (`{stem}.jpg`), `description` = `descripcion_corta`, the five tag arrays, `rating` (`heroica` 10, `principal` 7, `apoyo` null), `storage_base_path`, `supabase_url` (public URL of `baja`). `tags` is not written (as in the NAS flow). Conflict target `(project_id, storage_base_path, filename)` (partial unique index) makes retries idempotent. `project_photos.project_id` has an index and the existing FK `project_photos_project_id_fkey` (ON DELETE CASCADE). The project's description/tags/title are **not** touched: the dashboard prefills the form from `result`. Deleting the project (S11) cascades to its jobs and its `project_photos` rows; the client only deletes the Storage objects.
 
 ## How it works
 
@@ -116,6 +116,6 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 
 ## Deployment notes (not done here)
 
-- Apply the migration, then deploy both functions. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. `supabase/config.toml` has no entries for these functions yet.
+- Apply the migration, then deploy both functions. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
 - Edge wall-clock: one step can take up to ~100 s of provider time; the plan's function timeout must be above that.
