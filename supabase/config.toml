@@ -19,6 +19,14 @@ entrypoint = "./functions/iterate-publication/index.ts"
 verify_jwt = false
 entrypoint = "./functions/process-publication-generation/index.ts"
 
+[functions.analyze-project-photos]
+verify_jwt = false
+entrypoint = "./functions/analyze-project-photos/index.ts"
+
+[functions.process-project-photo-analysis]
+verify_jwt = false
+entrypoint = "./functions/process-project-photo-analysis/index.ts"
+
 [functions.social-connect-linkedin]
 verify_jwt = false
 entrypoint = "./functions/social-connect-linkedin/index.ts"

@@ -1,0 +1,93 @@
+import { GenerationError, jsonResponse, safeFailure } from "../_shared/publication-generation-errors.ts";
+import { type Environment, workerAuthorized } from "../_shared/publication-generation-store.ts";
+import { runStep, stepMessages, toStepError } from "../_shared/project-photo-analysis.ts";
+import {
+  type AnalysisClaim, analysisConfig, createAnalysisStore, WORKER_SECRET_HEADER, wakeAnalysisWorker,
+  workerSecretFromEnv,
+} from "../_shared/project-photo-analysis-store.ts";
+
+// Time already spent after which no further claim is started in this invocation.
+// A step can take up to ~100s of provider time, so this keeps the total under 150s.
+const NEW_CLAIM_BUDGET_MS = 25_000;
+const MAX_CLAIMS = 3;
+
+type Outcome = { kind: "continue" } | { kind: "retry"; delayMs: number } | { kind: "done" } | { kind: "fenced" };
+
+// One invocation processes a few steps (batch / tags / description / save) and then
+// re-wakes itself while work remains. Persisted jobs, leases and any external
+// schedule calling this endpoint are the recovery path; nothing depends on waitUntil.
+export function createHandler(
+  env: Environment,
+  fetcher: typeof fetch = fetch,
+  waitUntil?: (task: Promise<void>) => void,
+) {
+  return async (request: Request): Promise<Response> => {
+    if (request.method !== "POST") return jsonResponse(safeFailure(new GenerationError("invalid_request")).body, 405);
+    try {
+      const secret = workerSecretFromEnv(env);
+      if (!secret || !await workerAuthorized(request.headers.get(WORKER_SECRET_HEADER), secret)) {
+        throw new GenerationError("unauthorized");
+      }
+      const config = analysisConfig(env);
+      const store = createAnalysisStore(env, fetcher);
+      const started = Date.now();
+      let claimed = 0;
+      let settled = 0;
+      let fenced = 0;
+      let outcome: Outcome = { kind: "done" };
+
+      const handleClaim = async (claim: AnalysisClaim): Promise<Outcome> => {
+        try {
+          const step = await runStep(claim, config, fetcher);
+          if (step.kind === "complete") {
+            // Rows and result commit atomically inside the RPC; false means fenced.
+            return await store.complete(claim, step.result as unknown as Record<string, unknown>)
+              ? { kind: "done" } : { kind: "fenced" };
+          }
+          return await store.checkpoint(claim, step.state as unknown as Record<string, unknown>, step.progress)
+            ? { kind: "continue" } : { kind: "fenced" };
+        } catch (error) {
+          const failure = toStepError(error);
+          // A failed/ambiguous write is NOT compensated: the lease expires and a later claim recovers.
+          const ok = await store.fail(claim, failure.code, stepMessages[failure.code], failure.retry);
+          if (!ok) return { kind: "fenced" };
+          // The SQL fails the job for good once a step has used its 3 attempts.
+          return failure.retry && claim.attempt < 3 ? { kind: "retry", delayMs: 15_000 * claim.attempt } : { kind: "done" };
+        }
+      };
+
+      for (let i = 0; i < MAX_CLAIMS; i++) {
+        if (i > 0 && (outcome.kind !== "continue" || Date.now() - started > NEW_CLAIM_BUDGET_MS)) break;
+        const claim = await store.claim();
+        if (!claim) { outcome = { kind: "done" }; break; }
+        claimed++;
+        outcome = await handleClaim(claim);
+        if (outcome.kind === "fenced") fenced++; else settled++;
+      }
+
+      if (waitUntil && (outcome.kind === "continue" || outcome.kind === "retry")) {
+        const delay = outcome.kind === "retry" ? outcome.delayMs : 0;
+        try {
+          waitUntil((async () => {
+            if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+            await wakeAnalysisWorker(env, fetcher);
+          })());
+        } catch {
+          // Registration failure leaves recovery to the schedule.
+        }
+      }
+      return jsonResponse({ claimed, settled, fenced });
+    } catch (error) {
+      const failure = safeFailure(error);
+      return jsonResponse(failure.body, failure.status);
+    }
+  };
+}
+
+const runtime = (globalThis as typeof globalThis & {
+  EdgeRuntime?: { waitUntil(task: Promise<void>): void };
+}).EdgeRuntime;
+if (typeof Deno !== "undefined") {
+  Deno.serve(createHandler((name) => Deno.env.get(name), fetch,
+    runtime ? (task) => runtime.waitUntil(task) : undefined));
+}
