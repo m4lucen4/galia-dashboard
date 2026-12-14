@@ -1,15 +1,37 @@
-# Project photo analysis (multimedia pipeline, S4 / S7 / S10)
+# Project photo analysis (multimedia pipeline, S4 / S7 / S10 / S13 / S14)
 
 Server-side Anthropic vision analysis of the `baja` images of a project created from the browser pipeline (spec: `odd/tasks/multimedia-project-pipeline.md`). It replaces Gemini + Claude of `synology/photo_processor/ai_analyzer.py` and follows the publication-generation pattern: durable job row, service-only RPCs, worker with leases, wake via `waitUntil`.
 
 | Piece | Path |
 |---|---|
-| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` |
+| Migration | `supabase/migrations/20261214170429_project_photo_analysis.sql` (applied), then `supabase/migrations/20261215090000_project_photo_storage.sql` (`projects.photo_storage`, add mode; apply it **before** deploying the functions that send `mode`) |
 | Entry function | `supabase/functions/analyze-project-photos` |
 | Worker function | `supabase/functions/process-project-photo-analysis` |
 | Shared | `supabase/functions/_shared/project-photo-analysis{,-prompts,-store,-errors}.ts` (reuses `anthropic-messages.ts`, `publication-generation-*`) |
 
 Nothing is deployed or applied by this change.
+
+## Storage projects and `projects.photo_storage` (S13)
+
+`public.projects.photo_storage text null`, check `in ('nas', 'storage')`. A project created from multimedia is a **Storage project** (`'storage'`, written by the client in the draft insert; owner/admin already may insert/update `projects`, RLS untouched). `null` / `'nas'` = legacy NAS behaviour. The migration backfills `'storage'` for every project that has at least one `project_photos` row with `storage_base_path` not null; all others stay `null`. A Storage project is edited and deleted against Supabase only (frontend routing, T11).
+
+## Modes: create and add (S14)
+
+The entry and the job have a `mode`:
+
+| `mode` | Project | Steps | Writes |
+|---|---|---|---|
+| `create` (default; omitting it is identical to before) | any project the caller owns/admins | photos → tags → description (+heroica) → saving | one row per stem, exactly one `heroica`; client prefills the form from `result` |
+| `add` | must have `photo_storage = 'storage'` | **photos only** (same per-photo prompt and vocabularies; no tags, no editorial description) → saving | only the added rows; `rating` 7 or null, never 10; project description/tags/title and existing rows untouched |
+
+Add-mode rules (enforced in `project_photo_analysis_start`, one transaction, project row locked first):
+
+- project not `'storage'` → `422 invalid_project`;
+- total distinct photos after adding must be ≤ 100 → else `422 too_many_photos`. Counted as distinct `(storage_base_path, filename)` of the project's existing Storage rows (NAS rows do not count) plus the new stems under the project folder; a stem that already has a row counts once;
+- same quota as create (an add start counts against the daily limit; admins exempt), same one-active-job-per-project rule: an active job for the same stems **and mode** is reused (`reused: true`), anything else active is `409 conflict` (stale jobs are replaced as in create);
+- resume applies per (project, stems, batch size, **mode**): a failed `add` job is only resumed by an `add` start, never by a `create` start with the same stems.
+
+Add-mode ratings (computed in the worker over the **added set only**; never `heroica`): rank the added photos by the model score (ties keep upload order); the first `principalCount(n)` are `principal`, the rest `apoyo`, with `n` = number of added photos and `principalCount(n) = min(n − 1, clamp(round(0.2 · n), 3, 8))`, `0` for `n = 1`. So 1 photo → `apoyo`; 2 → 1 principal; 3 → 2; 4 → 3; 20 → 4; 40+ → 8 (cap). `rating` is stored as `principal` 7, `apoyo` null. Re-analysing a stem that already has a row refreshes its description/tags but never changes an existing `heroica` (10) rating.
 
 ## Storage contract (S4, S10)
 
@@ -20,8 +42,10 @@ Files live in the public `user-media` bucket at `{ownerUid}/proyectos/{projectId
 `POST /functions/v1/analyze-project-photos` with the user's `Authorization: Bearer <access token>`:
 
 ```json
-{ "projectId": 123, "fileStems": ["123-4567-001", "123-4567-002"] }
+{ "projectId": 123, "fileStems": ["123-4567-001", "123-4567-002"], "mode": "create" }
 ```
+
+`mode` is optional: `"create"` (default, unchanged behaviour) or `"add"` (see "Modes"); any other value → `400 invalid_request`.
 
 - `projectId`: positive integer (number or numeric string).
 - `fileStems`: 1–100 unique stems without extension, `[A-Za-z0-9_-]{1,120}`, in upload order.
@@ -35,12 +59,12 @@ Files live in the public `user-media` bucket at `{ownerUid}/proyectos/{projectId
 Response `200`:
 
 ```json
-{ "jobId": "uuid", "projectId": "123", "status": "queued", "total": 2, "updatedAt": "…", "reused": false, "resumedBatches": 0 }
+{ "jobId": "uuid", "projectId": "123", "status": "queued", "total": 2, "updatedAt": "…", "mode": "create", "reused": false, "resumedBatches": 0 }
 ```
 
-Errors share the publication-generation body `{ code, message, retryable }` (Spanish `message`): `invalid_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `invalid_project` 422 (project without owner), `quota_exceeded` 429 (not retryable until the window frees), `not_ready` 503, `analysis_not_ready` 503 (retryable), `internal_error` 500. The existence of the images is not checked at start; a missing file fails the job with `image_unavailable`.
+Errors share the publication-generation body `{ code, message, retryable }` (Spanish `message`): `invalid_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409, `invalid_project` 422 (project without owner, or `mode: "add"` on a project whose `photo_storage` is not `'storage'`; message "Este proyecto no admite el análisis de fotografías."), `too_many_photos` 422 (add mode, project would exceed 100 photos; message "Un proyecto admite como máximo 100 fotografías. Elimina alguna antes de añadir más.", not retryable), `quota_exceeded` 429 (not retryable until the window frees), `not_ready` 503, `analysis_not_ready` 503 (retryable), `internal_error` 500. The existence of the images is not checked at start; a missing file fails the job with `image_unavailable`.
 
-Supabase JS: `supabase.functions.invoke("analyze-project-photos", { body: { projectId, fileStems } })`.
+Supabase JS: `supabase.functions.invoke("analyze-project-photos", { body: { projectId, fileStems, mode } })` (`mode` omitted for create).
 
 ## Poll the job
 
@@ -48,7 +72,7 @@ Read the row with the user's client (RLS: owner, requester or admin; nobody can 
 
 ```ts
 supabase.from("project_photo_analysis_jobs")
-  .select("id, project_id, status, progress, result, error_code, error, files, storage_base_path, completed_at")
+  .select("id, project_id, status, progress, result, error_code, error, files, storage_base_path, completed_at, mode")
   .eq("id", jobId).single();
 ```
 
@@ -63,7 +87,7 @@ Poll about every 3 s until `status` is `succeeded` or `failed`. A 100-photo job 
 | `succeeded` | `result` is set and the `project_photos` rows exist |
 | `failed` | `error_code` and a Spanish `error` message are set; `result` is null |
 
-`progress`: `{ "phase": "queued|photos|tags|description|saving|done", "total": 11, "processed": 8, "batchesTotal": 2, "batchesDone": 1 }`. `phase` is the step being processed or pending next.
+`progress`: `{ "phase": "queued|photos|tags|description|saving|done", "total": 11, "processed": 8, "batchesTotal": 2, "batchesDone": 1 }`. `phase` is the step being processed or pending next. In add mode the phases are only `queued`, `photos`, `saving`, `done`. `mode` (`create` | `add`) is a client-readable column like the others (the polling columns are otherwise unchanged).
 
 `error_code`:
 
@@ -109,14 +133,29 @@ Description retries: when the text is outside 250–400 words the step checkpoin
 
 `foto_tags` has one entry per requested stem, in request order, with the same fields as the `FotoTag` of the old NAS flow (+ `supabase_url`). Guarantees: exactly one `heroica`; `principal` count = clamp(round(20 % of photos), 3, 8), reduced to `photos − 1` for projects under 4 photos; the rest `apoyo`; `descripcion` has 250–400 words (otherwise the job fails with `description_failed`, never `succeeded` with an empty text); `iluminacion`, `tipo_plano` and `atmosfera_mood` only contain canonical values (others are dropped).
 
+### Add-mode result
+
+```json
+{
+  "mode": "add",
+  "foto_tags": [
+    { "filename": "123-4567-011.jpg", "rating": "principal | apoyo", "supabase_url": "https://…/baja/123-4567-011.jpg",
+      "descripcion_corta": "…", "iluminacion": [], "tipo_plano": [], "atmosfera_mood": [], "materiales_visibles": [], "elementos_arquitectonicos": [] }
+  ]
+}
+```
+
+Same per-photo shape as create; one entry per added stem in request order; no `descripcion`, `tags`, `heroica` or `model`. `project_photo_analysis_complete` in add mode requires `mode = 'add'`, exactly the added stems, ratings only `principal`/`apoyo` and a non-empty `descripcion_corta`; it does **not** require a heroica. Create mode keeps every previous validation (exactly one `heroica`, description, tags).
+
 ## Rows written on success
 
-The same transaction that sets `status = 'succeeded'` upserts one `project_photos` row per photo: `project_id`, `filename` (`{stem}.jpg`), `description` = `descripcion_corta`, the five tag arrays, `rating` (`heroica` 10, `principal` 7, `apoyo` null), `storage_base_path`, `supabase_url` (public URL of `baja`). `tags` is not written (as in the NAS flow). Conflict target `(project_id, storage_base_path, filename)` (partial unique index) makes retries idempotent. `project_photos.project_id` has an index and the existing FK `project_photos_project_id_fkey` (ON DELETE CASCADE). The project's description/tags/title are **not** touched: the dashboard prefills the form from `result`. Deleting the project (S11) cascades to its jobs and its `project_photos` rows; the client only deletes the Storage objects.
+The same transaction that sets `status = 'succeeded'` upserts one `project_photos` row per photo (in add mode: only the added photos): `project_id`, `filename` (`{stem}.jpg`), `description` = `descripcion_corta`, the five tag arrays, `rating` (`heroica` 10, `principal` 7, `apoyo` null), `storage_base_path`, `supabase_url` (public URL of `baja`). `tags` is not written (as in the NAS flow). Conflict target `(project_id, storage_base_path, filename)` (partial unique index) makes retries idempotent. `project_photos.project_id` has an index and the existing FK `project_photos_project_id_fkey` (ON DELETE CASCADE). In add mode an existing `heroica` row keeps its rating if its stem is re-analysed. The project's description/tags/title are **not** touched (in either mode): the dashboard prefills the form from `result`. Deleting the project (S11) cascades to its jobs and its `project_photos` rows; the client only deletes the Storage objects.
 
 ## How it works
 
-1. Entry validates JWT through Auth `/user`, checks the worker configuration, then `project_photo_analysis_start` (service-only RPC) checks owner/admin, locks the project, applies stale replacement, quota and resume, and inserts the job (`storage_base_path` from the owner uid). `waitUntil` wakes the worker (also for reused jobs).
+1. Entry validates JWT through Auth `/user`, checks the worker configuration, then `project_photo_analysis_start` (service-only RPC) checks owner/admin (and, for `add`, `photo_storage` and the 100-photo total), locks the project, applies stale replacement, quota and resume, and inserts the job (`storage_base_path` from the owner uid). `waitUntil` wakes the worker (also for reused jobs).
 2. Worker (`X-Project-Photo-Worker-Secret`) claims one step with a 180 s lease and runs it, checkpoints, and re-wakes itself while work remains (≤ 3 steps per invocation, new claims only in the first 20 s, see "Time budget"):
+   - Add mode runs only **photos** and **saving** (`nextStep` returns `complete` right after the last batch; `buildAddResult`). The claim carries `mode`; a claim without it (rows claimed before the migration) is treated as `create`.
    - **photos**: images are downloaded with a hard cap (see below); batches of `PROJECT_PHOTO_ANALYSIS_BATCH_SIZE` (default 8) `baja` images, ported `GEMINI_GLOBAL_PROMPT` → per photo `descripcion_corta`, canonical tag arrays and a `puntuacion` 1–10, plus candidate project tags.
    - **tags**: candidates are deduplicated (case/accent-insensitive); if 8–15 remain they are used as is, otherwise Claude consolidates them (text only). Final set capped at 15 and topped up to 8 from the candidates.
    - **description**: ported `CLAUDE_EDITORIAL_PROMPT` with the 10 best-scored photos; Claude also picks the single `heroica` among them.
@@ -144,7 +183,8 @@ Deviation from the Synology analyzer (fixes listed in S7): the rating is decided
 
 ## Deployment notes (not done here)
 
-- Apply the migration, then deploy both functions. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
+- Apply both migrations in order (`20261214170429` is already applied in production; apply `20261215090000_project_photo_storage.sql` next), then deploy both functions. `start()` is recreated with a trailing `p_mode text default 'create'`; the entry only sends `p_mode` for `add`, so create calls also work against the pre-migration database.
+- Deploy order for add mode: migration → functions → frontend. The worker must be deployed with `verify_jwt = false` (it authenticates with the secret header, no JWT); the entry validates the user itself, so it should use `verify_jwt = false` too, like `generate-project`. Both entries are in `supabase/config.toml`.
 - No scheduler is enabled. To recover jobs when no browser/wake is present (crashed worker, retry backoff after a lost wake), call the worker every minute with the secret header, as for the publication worker.
 - The entry refuses to enqueue (`503 analysis_not_ready`) unless `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, a 64-hex worker secret and an https `SUPABASE_URL` are set: provision them **before** exposing the feature.
 - Edge wall-clock: a step can take up to ~110 s (see "Time budget"); the plan's function timeout must be at least 150 s.

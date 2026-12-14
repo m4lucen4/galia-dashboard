@@ -10,6 +10,11 @@ export const DEFAULT_BATCH_SIZE = 8;
 export const DEFAULT_DAILY_LIMIT = 10;
 export const MAX_DAILY_LIMIT = 10_000;
 export type ImageSource = "base64" | "url";
+export type AnalysisMode = "create" | "add";
+
+// Codes whose client message is analysis-specific (see analysisFailures): thrown as
+// AnalysisError so safeAnalysisFailure() does not fall back to the publication texts.
+const ANALYSIS_MESSAGE_CODES = new Set(["quota_exceeded", "analysis_not_ready", "too_many_photos", "invalid_project"]);
 
 export interface StartSummary {
   jobId: string;
@@ -18,6 +23,8 @@ export interface StartSummary {
   total: number;
   updatedAt: string;
   reused: boolean;
+  /** 'create' (default) or 'add' (photos added to an existing Storage project). */
+  mode?: AnalysisMode;
   /** Batches carried over from an earlier failed job with the same files (0 when none). */
   resumedBatches?: number;
 }
@@ -34,6 +41,8 @@ export interface AnalysisClaim {
   attempt: number;
   state: Record<string, unknown>;
   progress: Record<string, unknown>;
+  /** Absent on rows claimed before the mode migration: treated as 'create'. */
+  mode?: AnalysisMode;
 }
 
 function required(env: Environment, key: string): string {
@@ -109,7 +118,7 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
       // Only exception names raised by our own SQL cross this boundary.
       const message = (data as { message?: unknown } | null)?.message;
       if (typeof message === "string" && isAnalysisFailureCode(message)) {
-        if (message === "quota_exceeded" || message === "analysis_not_ready") throw new AnalysisError(message);
+        if (ANALYSIS_MESSAGE_CODES.has(message)) throw new AnalysisError(message);
         throw new GenerationError(message as FailureCode);
       }
       throw new GenerationError("internal_error");
@@ -118,10 +127,14 @@ export function createAnalysisStore(env: Environment, fetcher: typeof fetch = fe
   }
 
   return {
-    start(actor: string, projectId: string, files: string[], model: string, batchSize: number, dailyLimit: number) {
+    // p_mode is only sent for 'add': create calls keep the exact pre-migration payload.
+    start(
+      actor: string, projectId: string, files: string[], model: string, batchSize: number, dailyLimit: number,
+      mode: AnalysisMode = "create",
+    ) {
       return rpc<StartSummary>("start", {
         p_actor: actor, p_project: projectId, p_files: files, p_model: model, p_batch_size: batchSize,
-        p_daily_limit: dailyLimit,
+        p_daily_limit: dailyLimit, ...(mode === "add" ? { p_mode: mode } : {}),
       });
     },
     claim() { return rpc<AnalysisClaim | null>("claim"); },

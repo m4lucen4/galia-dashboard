@@ -8,7 +8,7 @@ import {
   ATMOSFERA_MOOD, BATCH_PROMPT, BATCH_SCHEMA, EDITORIAL_PROMPT, EDITORIAL_SCHEMA, ILUMINACION, TAGS_PROMPT,
   TAGS_SCHEMA, TIPO_PLANO,
 } from "./project-photo-analysis-prompts.ts";
-import type { AnalysisClaim, ImageSource } from "./project-photo-analysis-store.ts";
+import type { AnalysisClaim, AnalysisMode, ImageSource } from "./project-photo-analysis-store.ts";
 
 export const STORAGE_BUCKET = "user-media";
 export const MAX_FILES = 100;
@@ -42,6 +42,8 @@ export const WORDS_MAX = 400;
 export interface AnalysisRequest {
   projectId: string;
   fileStems: string[];
+  /** "create" (default, whole project) or "add" (only the new photos of a Storage project). */
+  mode: AnalysisMode;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -51,7 +53,7 @@ function record(value: unknown): value is Record<string, unknown> {
 const stemPattern = /^[A-Za-z0-9_-]{1,120}$/u;
 
 export function parseAnalysisRequest(value: unknown): AnalysisRequest {
-  if (!record(value) || Object.keys(value).some((key) => !["projectId", "fileStems"].includes(key))) {
+  if (!record(value) || Object.keys(value).some((key) => !["projectId", "fileStems", "mode"].includes(key))) {
     throw new GenerationError("invalid_request");
   }
   const id = typeof value.projectId === "number" && Number.isSafeInteger(value.projectId)
@@ -65,7 +67,10 @@ export function parseAnalysisRequest(value: unknown): AnalysisRequest {
     new Set(stems).size !== stems.length) {
     throw new GenerationError("invalid_request");
   }
-  return { projectId: id, fileStems: stems as string[] };
+  if (value.mode !== undefined && value.mode !== "create" && value.mode !== "add") {
+    throw new GenerationError("invalid_request");
+  }
+  return { projectId: id, fileStems: stems as string[], mode: value.mode ?? "create" };
 }
 
 // ---------------------------------------------------------------- errors
@@ -209,14 +214,22 @@ export interface RunConfig {
 
 export type StepResult =
   | { kind: "checkpoint"; state: AnalysisState; progress: Record<string, unknown> }
-  | { kind: "complete"; result: AnalysisResult };
+  | { kind: "complete"; result: AnalysisResult | AddAnalysisResult };
+
+type FotoTag = Omit<PhotoTags, "puntuacion"> & { rating: "heroica" | "principal" | "apoyo"; supabase_url: string };
 
 export interface AnalysisResult {
   descripcion: string;
   tags: string[];
   heroica: string;
   model: string;
-  foto_tags: Array<Omit<PhotoTags, "puntuacion"> & { rating: "heroica" | "principal" | "apoyo"; supabase_url: string }>;
+  foto_tags: FotoTag[];
+}
+
+// Add mode: only the per-photo analysis of the added stems; ratings are never "heroica".
+export interface AddAnalysisResult {
+  mode: "add";
+  foto_tags: Array<Omit<FotoTag, "rating"> & { rating: "principal" | "apoyo" }>;
 }
 
 type Step = { kind: "batch"; index: number } | { kind: "tags" } | { kind: "editorial" } | { kind: "complete" };
@@ -247,8 +260,10 @@ export function readState(raw: unknown): AnalysisState {
   };
 }
 
-export function nextStep(state: AnalysisState, files: number, batchSize: number): Step {
+export function nextStep(state: AnalysisState, files: number, batchSize: number, mode: AnalysisMode = "create"): Step {
   if (state.nextBatch < batchesTotal(files, batchSize)) return { kind: "batch", index: state.nextBatch };
+  // Add mode has no tags and no editorial step: the batches are the whole analysis.
+  if (mode === "add") return { kind: "complete" };
   if (!state.tags) return { kind: "tags" };
   if (!state.descripcion || !state.heroica) return { kind: "editorial" };
   return { kind: "complete" };
@@ -547,6 +562,40 @@ export function assignRatings(photos: PhotoTags[], heroica: string): Map<string,
   return ratings;
 }
 
+// Ratings of an added set (no heroica): rank the added photos by score (ties keep upload
+// order); the first principalCount(n) are "principal", the rest "apoyo". principalCount(n)
+// is the create-mode rule applied to the added set: clamp(round(20 % of n), 3, 8), at most
+// n - 1 (so n = 1 -> apoyo, n = 2 -> 1 principal, n = 3 -> 2, n >= 4 -> 3..8).
+export function assignAddRatings(photos: PhotoTags[]): Map<string, "principal" | "apoyo"> {
+  const ratings = new Map<string, "principal" | "apoyo">();
+  const principales = principalCount(photos.length);
+  rankPhotos(photos).forEach((photo, index) => ratings.set(photo.filename, index < principales ? "principal" : "apoyo"));
+  return ratings;
+}
+
+export function buildAddResult(
+  state: AnalysisState, files: string[], claim: AnalysisClaim, config: RunConfig,
+): AddAnalysisResult {
+  const byName = new Map(state.photos.map((photo) => [photo.filename, photo]));
+  if (state.photos.length !== files.length) throw new StepError("internal_error", false);
+  const ratings = assignAddRatings(state.photos);
+  return {
+    mode: "add",
+    foto_tags: files.map((stem) => {
+      const photo = byName.get(`${stem}.jpg`);
+      if (!photo) throw new StepError("internal_error", false);
+      // The internal score never leaves the worker.
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { puntuacion: _score, ...fields } = photo;
+      return {
+        ...fields,
+        rating: ratings.get(photo.filename) ?? "apoyo",
+        supabase_url: publicImageUrl(config.supabaseUrl, claim.storageBasePath, stem),
+      };
+    }),
+  };
+}
+
 export function buildResult(state: AnalysisState, files: string[], claim: AnalysisClaim, config: RunConfig): AnalysisResult {
   const byName = new Map(state.photos.map((photo) => [photo.filename, photo]));
   const heroica = state.heroica ?? "";
@@ -712,14 +761,18 @@ async function runEditorial(
 // Runs exactly one step. Throws StepError/ProviderError for the worker to map.
 export async function runStep(claim: AnalysisClaim, config: RunConfig, fetcher: typeof fetch = fetch): Promise<StepResult> {
   const state = readState(claim.state);
-  const step = nextStep(state, claim.files.length, claim.batchSize);
+  const mode: AnalysisMode = claim.mode === "add" ? "add" : "create";
+  const step = nextStep(state, claim.files.length, claim.batchSize, mode);
   if (step.kind === "complete") {
-    return { kind: "complete", result: buildResult(state, claim.files, claim, config) };
+    return {
+      kind: "complete",
+      result: mode === "add" ? buildAddResult(state, claim.files, claim, config) : buildResult(state, claim.files, claim, config),
+    };
   }
   let next: AnalysisState;
   if (step.kind === "batch") next = await runBatch(claim, state, step.index, config, fetcher);
   else if (step.kind === "tags") next = await runTags(state, config, fetcher);
   else next = await runEditorial(claim, state, config, fetcher);
-  const following = nextStep(next, claim.files.length, claim.batchSize);
+  const following = nextStep(next, claim.files.length, claim.batchSize, mode);
   return { kind: "checkpoint", state: next, progress: progressFor(next, claim, phaseOf(following)) };
 }

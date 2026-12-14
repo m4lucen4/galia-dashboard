@@ -6,10 +6,11 @@ import {
   assertAnalysisReady, batchSizeFromEnv, createAnalysisStore, dailyLimitFromEnv, wakeAnalysisWorker,
 } from "../_shared/project-photo-analysis-store.ts";
 
-// Entry: POST { projectId, fileStems } with the user's JWT. Owner/admin rights,
+// Entry: POST { projectId, fileStems, mode?: "create" | "add" } with the user's JWT. Owner/admin rights,
 // validation, the daily quota and the one-active-job rule (a stale job is replaced)
 // are enforced by one service-only RPC. The worker configuration is validated first,
 // so no job is created that could never run (503 analysis_not_ready).
+// "add" analyses only the new photos of an existing Storage project (S14).
 // Returns { jobId, status, total, ... }; the browser then polls the job row. Every
 // accepted call (also a reused job) re-wakes the worker.
 export function createHandler(
@@ -34,7 +35,7 @@ export function createHandler(
       const actor = await createStore(env, fetcher).getUser(authorization);
       assertAnalysisReady(env);
       const job = await createAnalysisStore(env, fetcher)
-        .start(actor, input.projectId, input.fileStems, modelFromEnv(env), batchSizeFromEnv(env), dailyLimitFromEnv(env));
+        .start(actor, input.projectId, input.fileStems, modelFromEnv(env), batchSizeFromEnv(env), dailyLimitFromEnv(env), input.mode);
       const response = jsonResponse(job);
       if (waitUntil && (job.status === "queued" || job.status === "running")) {
         try { waitUntil(wakeAnalysisWorker(env, fetcher)); } catch {
