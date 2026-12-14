@@ -23,10 +23,10 @@ Status: specification approved (L8); implementation in progress on branch `feat/
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S2, S3, S5, S6 | worker — browser pipeline module (decode, resize, watermark, EXIF, limits) | 891f7ba (build ok; not yet run in a browser) |
-| T2 | S7 | inline — migration: analysis job table; `project_photos` support for Storage rows (Risk: item 1) | — |
-| T3 | S7 | inline — edge function `analyze-project-photos` (Anthropic vision, batching, single heroica) (Risk: item 2) | — |
-| T4 | S1, S4, S6, S8 | inline — new upload modal, draft project, Storage upload, remove NAS creation flow, i18n es/en/cat | — |
-| T5 | S7 | inline — job polling, form prefill, `image_data` preselection, `project_photos` rows | — |
+| T2 | S7 | worker — migration: analysis job table; `project_photos` support for Storage rows (Risk: item 1) | 9b4c8e8, 3ce838a (verified; native review approved; NOT applied) |
+| T3 | S7 | worker — edge function `analyze-project-photos` (Anthropic vision, batching, single heroica) (Risk: item 2) | 9b4c8e8, 3ce838a (verified; native review approved; NOT deployed) |
+| T4 | S1, S4, S6, S8 | worker — new upload modal, draft project, Storage upload, remove NAS creation flow, i18n es/en/cat | b9539ef (build ok; not run in a browser) |
+| T5 | S7 | worker — job polling, form prefill, `image_data` preselection, `project_photos` rows | b9539ef (build ok; not run in a browser) |
 | T6 | S9 | worker + parent — library delete guard (also `MediaGallerySelector`) | 2bfa853 (build ok; not run against live data) |
 | T8 | S12 | worker — admin Archive includes Storage-backed `project_photos` | 9461527 (build ok; needs T2 migration before runtime) |
 | T7 | all | inline — docs (`skills/synology.md`, new doc), build + lint, manual end-to-end check | — |
@@ -51,3 +51,5 @@ Verification: the repository has no test suite and AGENTS.md forbids creating te
 - **L9 (answers, after correcting the watermark description):** file name → "{id}-{odoo}-NNN.jpg"; watermark line 2 → "Ref: nombre del fichero".
 - **L10 (evidence):** T1 and T8 built with `pnpm build`; ESLint clean on their files. `pnpm lint` on the whole repo fails with 34 errors in unrelated files (e.g. `SitePageActions.ts`, `supabase/functions/_shared/social-*.ts`). T1 deviations: the sharpening is an approximation of PIL UnsharpMask with a 3x3 kernel; it never upscales; there is no ICC/DPI/EXIF on the outputs; metadata uses the field `year` (not `anio`). Slice boundary: about 600 lines after T1+T8; the delivery shape is decided when publishing.
 - **L11 (evidence):** T6 builds. ESLint on its files only reports a pre-existing error (`MediaGallerySelector.tsx:94`, setState in effect). The guard ignores non-numeric folders under `proyectos/` (221 existing objects from the old enrichFotoTags flow).
+- **L12 (evidence):** independent verification of T2/T3: PASS, no blocking issues. Fixed afterwards in 3ce838a: lock order in `complete`, a transient write failure no longer fails the job, and the docs on the live FK `project_photos_project_id_fkey` ON DELETE CASCADE. The native review (lineage review-f1a863b24dec59f0) was approved and closed with 8 non-blocking advisory findings (R1-001 no quota for paid starts, R1-002 image download without a size cap, R3-001/R3-002 refuted by live evidence: `nas_base_path` is nullable and the FK exists, R3-003 time budget, R4-001 jobs stuck when secrets or the wake are missing, R4-002 provider 4xx errors retried and diagnostic lost, R4-003 a final failure discards completed batches).
+- **L13 (evidence):** T4/T5 in b9539ef: build ok, ESLint clean on its files. Deploy order: apply the migration BEFORE the frontend (`deleteProject` and the Archive read `project_photos.storage_base_path`; without the column every project deletion fails). Pending: manual end-to-end test in a browser.
