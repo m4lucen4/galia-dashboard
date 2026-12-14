@@ -22,13 +22,13 @@ Status: specification approved (L8); implementation in progress on branch `feat/
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S2, S3, S5, S6 | inline — browser pipeline module (decode, resize, watermark, EXIF, limits) | — |
+| T1 | S2, S3, S5, S6 | worker — browser pipeline module (decode, resize, watermark, EXIF, limits) | 891f7ba (build ok; not yet run in a browser) |
 | T2 | S7 | inline — migration: analysis job table; `project_photos` support for Storage rows (Risk: item 1) | — |
 | T3 | S7 | inline — edge function `analyze-project-photos` (Anthropic vision, batching, single heroica) (Risk: item 2) | — |
 | T4 | S1, S4, S6, S8 | inline — new upload modal, draft project, Storage upload, remove NAS creation flow, i18n es/en/cat | — |
 | T5 | S7 | inline — job polling, form prefill, `image_data` preselection, `project_photos` rows | — |
 | T6 | S9 | inline — library delete guard | — |
-| T8 | S12 | inline — admin Archive includes Storage-backed `project_photos` | — |
+| T8 | S12 | worker — admin Archive includes Storage-backed `project_photos` | 9461527 (build ok; needs T2 migration before runtime) |
 | T7 | all | inline — docs (`skills/synology.md`, new doc), build + lint, manual end-to-end check | — |
 
 Verification: the repository has no test suite and AGENTS.md forbids creating test files; each task is verified with `pnpm build`, `pnpm lint` and a manual check described in its Log entry.
@@ -49,3 +49,4 @@ Verification: the repository has no test suite and AGENTS.md forbids creating te
   - Anthropic is already integrated server-side (`_shared/anthropic-messages.ts`, `claude-sonnet-5-5`, jobs pattern in `publication_generation`).
 - **L8 (answers):** admin → "Sí, con selector"; cancel → "Borrar todo"; archive → "Sí, incluirlo".
 - **L9 (answers, after correcting the watermark description):** file name → "{id}-{odoo}-NNN.jpg"; watermark line 2 → "Ref: nombre del fichero".
+- **L10 (evidence):** T1 and T8 built with `pnpm build`; ESLint clean on their files. `pnpm lint` on the whole repo fails with 34 errors in unrelated files (e.g. `SitePageActions.ts`, `supabase/functions/_shared/social-*.ts`). T1 deviations: the sharpening is an approximation of PIL UnsharpMask with a 3x3 kernel; it never upscales; there is no ICC/DPI/EXIF on the outputs; metadata uses the field `year` (not `anio`). Slice boundary: about 600 lines after T1+T8; the delivery shape is decided when publishing.
