@@ -292,9 +292,11 @@ export const CreateFromMultimediaModal: React.FC<CreateFromMultimediaModalProps>
                         </p>
                       </div>
                       <p className="text-sm text-red-700">{project.analysisError}</p>
-                      <p className="text-xs text-red-700/80">
-                        {t("projects.multimedia.analysis.failedHint")}
-                      </p>
+                      {project.canRetryAnalysis && (
+                        <p className="text-xs text-red-700/80">
+                          {t("projects.multimedia.analysis.failedHint")}
+                        </p>
+                      )}
                     </div>
                   )}
 
