@@ -63,6 +63,12 @@ RLS: `authenticated` select / insert / update / delete through `private.preview_
 `service_role` has full access, `anon` has none. Writes from the browser are only possible for people who can edit the
 publication; reading is the same people.
 
+Deleting a publication: the `on delete cascade` removes the rows but never the Storage objects, and once the
+`projectsPreview` row is gone the bucket policy denies removing them. `deletePreviewProject` therefore calls
+`removeAllPublicationVariantObjects(previewId)` (`publicationMediaVariants.ts`) first; if that fails the publication is
+kept and the error is shown. Deleting a project does not delete its publications (there is no FK from
+`projectsPreview.project_id`), so it needs no variant cleanup.
+
 ## Rules (`social-media-rules.ts`)
 
 | | Instagram | LinkedIn | Facebook (Page) |

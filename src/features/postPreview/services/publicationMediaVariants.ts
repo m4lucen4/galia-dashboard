@@ -125,6 +125,30 @@ export async function savePublicationMediaVariant(
   return row as PublicationMediaVariant;
 }
 
+/**
+ * Removes the Storage objects of every variant of a publication. Call it BEFORE deleting the
+ * projectsPreview row: the bucket's delete policy checks access through that row, and the row
+ * delete cascades the variant rows away, so afterwards the objects can no longer be found or
+ * removed. Throws on failure so the caller can keep the publication intact.
+ */
+export async function removeAllPublicationVariantObjects(
+  previewId: string | number,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select("storage_path")
+    .eq("preview_id", String(previewId));
+  if (error) throw new PublicationMediaVariantError("list", error.message);
+
+  const paths = (data ?? []).map((row) => (row as { storage_path: string }).storage_path);
+  for (let start = 0; start < paths.length; start += 100) {
+    const { error: removeError } = await supabase.storage
+      .from(VARIANTS_BUCKET)
+      .remove(paths.slice(start, start + 100));
+    if (removeError) throw new PublicationMediaVariantError("remove", removeError.message);
+  }
+}
+
 /** Deletes a variant (row first, then its object): the network falls back to the original. */
 export async function removePublicationMediaVariant(
   variant: Pick<PublicationMediaVariant, "id" | "storage_path">,

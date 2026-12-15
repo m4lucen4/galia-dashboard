@@ -8,6 +8,7 @@ import {
   UpdateProjectPublishingProps,
 } from "../../types";
 import { supabase } from "../../helpers/supabase";
+import { removeAllPublicationVariantObjects } from "@/features/postPreview/services/publicationMediaVariants";
 import type { RootState } from "../store";
 
 export type CreateProjectProps = Omit<
@@ -311,6 +312,18 @@ export const deletePreviewProject = createAsyncThunk(
   "projectsPreview/deleteProject",
   async (projectId: string, { rejectWithValue }) => {
     try {
+      // Variant objects first: once the row is gone the bucket policy denies their removal.
+      try {
+        await removeAllPublicationVariantObjects(projectId);
+      } catch (variantError) {
+        return rejectWithValue({
+          message: `Error eliminando las imágenes adaptadas de la publicación: ${
+            variantError instanceof Error ? variantError.message : String(variantError)
+          }`,
+          status: 500,
+        });
+      }
+
       const { error } = await supabase
         .from("projectsPreview")
         .delete()
