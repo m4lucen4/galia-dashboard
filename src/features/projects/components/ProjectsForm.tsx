@@ -40,6 +40,8 @@ interface ProjectsFormProps {
   odooId?: string;
   registerTranslationGuard: RegisterTranslationGuard;
   registerStoragePhotosGuard?: (guard: (() => boolean) | null) => void;
+  /** The form was filled from the analysis of an interrupted AI draft. */
+  recoveredAnalysis?: boolean;
 }
 
 /**
@@ -61,6 +63,7 @@ const ProjectsFormContent: React.FC<ProjectsFormProps> = ({
   odooId,
   registerTranslationGuard,
   registerStoragePhotosGuard,
+  recoveredAnalysis = false,
 }) => {
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
@@ -112,6 +115,11 @@ const ProjectsFormContent: React.FC<ProjectsFormProps> = ({
       onSubmit={handleSubmit}
       className="min-w-0 space-y-6 bg-[#d8e4d6] font-['Hanken_Grotesk',system-ui,sans-serif] text-[#010000] [&_label]:text-sm [&_label]:font-medium"
     >
+      {recoveredAnalysis && (
+        <p role="status" className="rounded-md border border-[#010000]/20 bg-white/70 px-4 py-3 text-sm">
+          {t("projects.multimedia.recovered")}
+        </p>
+      )}
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
         <div className="min-w-0 space-y-6">
           <fieldset className={projectPanelClassName}>

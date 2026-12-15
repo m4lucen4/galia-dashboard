@@ -570,6 +570,7 @@
     "imagesSelected": "imágenes seleccionadas",
     "viewAnalytics": "Ver analíticas",
     "multimedia": {
+      "recovered": "La creación de este proyecto se interrumpió antes de guardar. Hemos rellenado el formulario con el análisis de IA que ya estaba hecho: revisa los datos y guarda el proyecto.",
       "title": "Crear desde fotos con IA",
       "description": "Arrastra una carpeta o tus imágenes sueltas (o elígelas desde el móvil). Se generarán las versiones optimizadas en tu navegador, se analizarán con IA y podrás revisar el proyecto antes de guardarlo.",
       "ownerHint": "Elige el usuario propietario del proyecto. Las imágenes se guardarán en su espacio de archivos.",

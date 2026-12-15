@@ -568,6 +568,7 @@
     "imagesSelected": "imatges seleccionades",
     "viewAnalytics": "Veure analítiques",
     "multimedia": {
+      "recovered": "La creació d'aquest projecte es va interrompre abans de desar-lo. Hem omplert el formulari amb l'anàlisi d'IA que ja estava feta: revisa les dades i desa el projecte.",
       "title": "Crear des de fotos amb IA",
       "description": "Arrossega una carpeta o les teves imatges soltes (o tria-les des del mòbil). Es generaran les versions optimitzades al teu navegador, s'analitzaran amb IA i podràs revisar el projecte abans de desar-lo.",
       "ownerHint": "Tria l'usuari propietari del projecte. Les imatges es desaran al seu espai d'arxius.",
