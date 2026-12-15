@@ -1,7 +1,6 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import i18n from "../../i18n";
-import type { RootState } from "../store";
 import { supabase } from "../../helpers/supabase";
 import {
   FacebookPage,
@@ -404,19 +403,17 @@ export const fetchLinkedInPages = createAsyncThunk(
 
 export const initiateInstagramAuth = createAsyncThunk(
   "socialNetworks/initiateInstagramAuth",
-  async (_, { rejectWithValue, getState }) => {
+  async (_, { rejectWithValue }) => {
     try {
       const state = generateOAuthState();
       localStorage.setItem("instagram_auth_state", state);
-      // Admin-only until Meta grants Advanced Access (see useFacebookPagesEnabled).
-      const isAdmin = (getState() as RootState).auth.user?.role === "admin";
       const scopes = [
         "pages_show_list",
         "instagram_basic",
         "instagram_content_publish",
         "business_management",
         "pages_read_engagement",
-        ...(isAdmin ? [FACEBOOK_PUBLISH_SCOPE] : []),
+        FACEBOOK_PUBLISH_SCOPE,
       ].join(",");
 
       const authUrl = `https://www.facebook.com/v27.0/dialog/oauth?client_id=${INSTAGRAM_APP_ID}&redirect_uri=${encodeURIComponent(
