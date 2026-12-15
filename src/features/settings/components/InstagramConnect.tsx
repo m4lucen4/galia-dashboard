@@ -9,7 +9,6 @@ import {
   needsFacebookReconnect,
   needsReconnect,
 } from "../helpers/socialConnectionStatus";
-import { useFacebookPagesEnabled } from "../../../hooks/useFacebookPagesEnabled";
 
 interface InstagramConnectProps {
   instagram: InstagramData;
@@ -33,9 +32,7 @@ export const InstagramConnect: React.FC<InstagramConnectProps> = ({
   onDisconnect,
 }) => {
   const { t } = useTranslation();
-  const facebookEnabled = useFacebookPagesEnabled();
   const reconnectForFacebook =
-    facebookEnabled &&
     !checkInstagramRequest.inProgress &&
     needsFacebookReconnect(instagram, facebook);
   const showReconnectButton =
@@ -54,13 +51,11 @@ export const InstagramConnect: React.FC<InstagramConnectProps> = ({
               instagram.isConnected ? "text-[#010000]" : "text-[#010000]/65"
             }`}
           />
-          {facebookEnabled && (
-            <FacebookIcon
-              className={`w-8 h-8 ${
-                facebook.isConnected ? "text-[#010000]" : "text-[#010000]/65"
-              }`}
-            />
-          )}
+          <FacebookIcon
+            className={`w-8 h-8 ${
+              facebook.isConnected ? "text-[#010000]" : "text-[#010000]/65"
+            }`}
+          />
         </div>
         {checkInstagramRequest.inProgress ? (
           <div className="absolute -bottom-2 -right-3 bg-[#010000]/15 rounded-full p-1 w-6 h-6 flex items-center justify-center">
@@ -98,16 +93,14 @@ export const InstagramConnect: React.FC<InstagramConnectProps> = ({
         )}
       </div>
       <p className="mt-4 text-base font-medium">
-        {facebookEnabled ? "Meta" : "Instagram"}
+        Meta
       </p>
-      {facebookEnabled && (
-        <p className="text-xs text-[#010000]/60">{t("settings.metaConnectionHint")}</p>
-      )}
+      <p className="text-xs text-[#010000]/60">{t("settings.metaConnectionHint")}</p>
       {checkInstagramRequest.inProgress ? (
         <p className="text-xs text-[#010000]/60">
           {t("settings.checkingConnection")}
         </p>
-      ) : facebookEnabled ? (
+      ) : (
         // One Meta login, two connections: each network shows its own status (S3).
         <dl className="mt-2 grid grid-cols-[auto_auto] items-baseline gap-x-2 gap-y-1 text-left">
           <dt className="text-xs font-medium">Instagram</dt>
@@ -132,12 +125,6 @@ export const InstagramConnect: React.FC<InstagramConnectProps> = ({
             )}
           </dd>
         </dl>
-      ) : (
-        <SocialConnectionStatusBadge
-          status={instagram.status}
-          statusReason={instagram.statusReason}
-          expiresAt={instagram.expiresAt}
-        />
       )}
       {!checkInstagramRequest.inProgress && instagram.isConnected && instagram.userName && (
         <p className="text-xs text-[#010000]/65">
