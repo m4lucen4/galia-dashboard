@@ -283,36 +283,37 @@ export async function readGenerationHistory(
   return { jobs, page, pageSize, totalCount: count };
 }
 
-export async function restoreGenerationJobs(actor: string, signal: AbortSignal): Promise<GenerationJob[]> {
+const activeStatuses = ["queued", "running"];
+
+// Only the latest job the actor launched is shown on the projects screen; the
+// history screen pages through the rest. An explicitly retried older job is
+// active again and wins over a newer settled one. Two single-row reads plus
+// one slots read, instead of every visible job and one slots read per project.
+export async function restoreLatestGenerationJob(actor: string, signal: AbortSignal): Promise<GenerationJob[]> {
   await verifyGenerationActor(actor);
-  const latest = new Map<string, Record<string, unknown>>();
-  // Scan paginated identities, not an arbitrary last-N history window. An explicitly
-  // retried older job must win over a newer settled job for the same project.
-  const pageSize = 200;
-  for (let offset = 0; ;) {
-    // RLS, not the initiating actor, determines shared job visibility.
-    const { data, error, status, count } = await supabase.from("publication_generation_jobs")
-      .select(jobColumns, { count: "exact" })
-      .order("created_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + pageSize - 1).abortSignal(signal);
-    if (error) throw readFailure(error, status);
-    if (!Array.isArray(data) || !Number.isSafeInteger(count) || count === null || count < 0
-      || (data.length === 0 && offset < count)) throw issue("read_failed");
-    for (const row of data) {
-      const key = id(row.project_id, decimal);
-      const previous = latest.get(key);
-      if (!previous || (["queued", "running"].includes(row.status)
-        && !["queued", "running"].includes(String(previous.status)))) latest.set(key, row);
-    }
-    offset += data.length;
-    // A server row cap smaller than pageSize must not truncate restoration.
-    if (offset >= count) break;
+  const latest = (active: boolean) => {
+    let query = supabase.from("publication_generation_jobs").select(jobColumns).eq("actor_id", actor);
+    if (active) query = query.in("status", activeStatuses);
+    return query.order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(1).abortSignal(signal);
+  };
+  const [active, newest] = await Promise.all([latest(true), latest(false)]);
+  for (const result of [active, newest]) {
+    if (result.error) throw readFailure(result.error, result.status);
+    if (!Array.isArray(result.data)) throw issue("read_failed");
   }
-  const jobs: GenerationJob[] = [];
-  for (const row of latest.values()) {
-    const job = await readStoredGenerationJob(row, signal);
-    if (job) jobs.push(job);
-  }
+  const row = active.data?.[0] ?? newest.data?.[0];
+  const job = row ? await readStoredGenerationJob(object(row), signal) : null;
   await verifyGenerationActor(actor);
-  return jobs;
+  return job ? [job] : [];
+}
+
+// Whether any visible job of the project is still queued or running.
+export async function hasActiveGenerationJob(projectId: string, signal: AbortSignal): Promise<boolean> {
+  const { data, error, status } = await supabase.from("publication_generation_jobs")
+    .select("id").eq("project_id", id(projectId, decimal)).in("status", activeStatuses)
+    .limit(1).abortSignal(signal);
+  if (error) throw readFailure(error, status);
+  if (!Array.isArray(data)) throw issue("read_failed");
+  return data.length > 0;
 }

@@ -3,7 +3,7 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { updateProjectPreview } from "@/redux/actions/ProjectActions";
 import {
   acknowledgeGenerationRequest, isActive, outstandingRequests, prepareGenerationRequest,
-  readGenerationJob, restoreGenerationJobs, safeGenerationIssue,
+  hasActiveGenerationJob, readGenerationJob, restoreLatestGenerationJob, safeGenerationIssue,
 } from "@/features/projects/services/publicationGeneration";
 import type { GenerationConfiguration, GenerationIssue, GenerationJob, GenerationRequest } from "@/features/projects/types/publicationGeneration";
 
@@ -25,7 +25,7 @@ type Session = {
   revision: number;
   signal: AbortSignal;
   refresh: () => void;
-  accept: (jobs: GenerationJob[]) => void;
+  accept: (jobs: GenerationJob[], initial?: boolean) => void;
 };
 const empty = (actor = ""): View => ({ actor, jobs: [], requests: [], issues: {}, busy: [], loading: true });
 
@@ -47,6 +47,7 @@ export function usePublicationGeneration(onResultsChanged: () => void) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reading = false;
     let readAgain = false;
+    let restored = false;
     const signatures = new Map<string, string>();
     // Redux can switch actors before passive-effect cleanup. Check the live store
     // as well as the lifecycle token before acknowledging or showing responses.
@@ -55,7 +56,9 @@ export function usePublicationGeneration(onResultsChanged: () => void) {
     const update = (change: Partial<View>) => {
       if (current()) setView((previous) => ({ ...(previous.actor === actor ? previous : empty(actor)), ...change }));
     };
-    context.accept = (jobs) => {
+    // The first restoration only records signatures: results that already existed
+    // when the screen opened must not reload the projects the screen just fetched.
+    context.accept = (jobs, initial = false) => {
       if (!current()) return;
       jobs = jobs.map((job) => {
         const known = context.jobs.find((previous) => previous.jobId === job.jobId);
@@ -73,7 +76,7 @@ export function usePublicationGeneration(onResultsChanged: () => void) {
         if ((job.succeeded > 0 || !isActive(job)) && signatures.get(job.jobId) !== signature) changed = true;
         signatures.set(job.jobId, signature);
       }
-      if (changed && current()) notify.current();
+      if (changed && !initial && current()) notify.current();
     };
     const refresh = async () => {
       if (!actor || !current() || !context.authorized) return;
@@ -82,10 +85,12 @@ export function usePublicationGeneration(onResultsChanged: () => void) {
       clearTimeout(timer);
       const revision = context.revision;
       try {
-        const jobs = await restoreGenerationJobs(actor, controller.signal);
+        const jobs = await restoreLatestGenerationJob(actor, controller.signal);
         if (!current()) return;
         if (revision === context.revision) {
-          context.accept(jobs);
+          // A job accepted from start() before the first read already has a signature: notify on it.
+          context.accept(jobs, !restored && context.jobs.length === 0);
+          restored = true;
           update({ readIssue: undefined, loading: false });
         } else readAgain = true;
       } catch (error) {
@@ -136,16 +141,16 @@ export function usePublicationGeneration(onResultsChanged: () => void) {
       if (!pending && context.jobs.some((job) => job.projectId === projectId && isActive(job))) return;
       if (retryJob && !pending) {
         patch({ busy: [...context.busy] });
-        const [latest, restored] = await Promise.all([
+        const [latest, projectActive] = await Promise.all([
           readGenerationJob(actor, retryJob.jobId, context.signal),
-          restoreGenerationJobs(actor, context.signal),
+          hasActiveGenerationJob(projectId, context.signal),
         ]);
         if (!current()) return;
         // A receipt created during validation still wins over a new retry.
         pending = outstandingRequests(actor).find((r) => r.projectId === projectId);
         if (!pending) {
           if (!latest || latest.projectId !== projectId) throw { code: "forbidden" };
-          if ([...restored, ...context.jobs].some((job) => job.projectId === projectId && isActive(job))) {
+          if (projectActive || context.jobs.some((job) => job.projectId === projectId && isActive(job))) {
             throw { code: "conflict" };
           }
           if (!latest.canRetry || !latest.consistent) throw { code: "conflict" };

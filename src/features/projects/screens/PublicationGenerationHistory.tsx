@@ -64,7 +64,10 @@ export function PublicationGenerationHistory() {
         </div>
         <PillButton variant="outline" onClick={refresh}>{t("publicationGeneration.refresh")}</PillButton>
       </header>
-      <PublicationGenerationStatus recoveryOnly generation={{ ...generation, issues }} projects={[]}
+      {/* The hook restores only the actor's latest job; the current history page
+          supplies the jobs of other projects that need attention. */}
+      <PublicationGenerationStatus recoveryOnly
+        generation={{ ...generation, issues, jobs: [...generation.jobs, ...(data?.jobs ?? [])] }} projects={[]}
         onConfigure={() => navigate("/projects")} />
       {!data && !current?.error && <output>{t("publicationGeneration.history.loading")}</output>}
       {current?.error && (
