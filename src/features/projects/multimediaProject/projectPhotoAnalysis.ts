@@ -118,6 +118,52 @@ export async function fetchAnalysisJob(jobId: string): Promise<AnalysisJob> {
   return data as unknown as AnalysisJob;
 }
 
+/**
+ * An AI draft whose analysis finished but whose form was never saved (tab closed
+ * or reloaded after the upload): still a Storage draft with no description,
+ * keywords or publication images.
+ */
+export function isUnappliedAiDraft(project: ProjectDataProps): boolean {
+  return (
+    project.photo_storage === "storage" &&
+    project.state === "draft" &&
+    !project.description?.trim() &&
+    !project.keywords?.trim() &&
+    (project.image_data?.length ?? 0) === 0
+  );
+}
+
+/** Result of the project's latest create-mode analysis, or null unless it succeeded. */
+export async function fetchLatestCreateAnalysisResult(
+  projectId: string,
+): Promise<AnalysisResult | null> {
+  const { data, error } = await supabase
+    .from("project_photo_analysis_jobs")
+    .select("status, result")
+    .eq("project_id", projectId)
+    .eq("mode", "create")
+    .eq("status", "succeeded")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  const job = data as { status: AnalysisStatus; result: AnalysisResult | null } | null;
+  return job?.status === "succeeded" && job.result?.descripcion ? job.result : null;
+}
+
+/** Form fields of an unapplied AI draft, filled from its analysis (same rules as creation). */
+export function buildRecoveredFields(
+  project: ProjectDataProps,
+  result: AnalysisResult,
+): Pick<ProjectDataProps, "title" | "description" | "keywords" | "image_data"> {
+  return {
+    title: project.title?.trim() ? project.title : (result.titulo?.trim().slice(0, 80) ?? ""),
+    description: result.descripcion,
+    keywords: result.tags.join(", "),
+    image_data: selectProjectImages(result),
+  };
+}
+
 /** Heroica first, then principales; capped at the project image limit. */
 export function selectProjectImages(result: AnalysisResult): ProjectImageData[] {
   const rank = (rating: string) =>

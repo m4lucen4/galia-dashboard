@@ -567,6 +567,7 @@
     "imagesSelected": "images selected",
     "viewAnalytics": "View analytics",
     "multimedia": {
+      "recovered": "This project was interrupted before it was saved. We filled in the form with the AI analysis that was already done: review the details and save the project.",
       "title": "Create from photos with AI",
       "description": "Drag a folder or loose images (or pick them from your phone). Optimized versions are generated in your browser, analyzed with AI, and you can review the project before saving it.",
       "ownerHint": "Choose the user who owns the project. Images are stored in their file space.",

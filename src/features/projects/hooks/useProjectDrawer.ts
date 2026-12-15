@@ -9,6 +9,16 @@ import {
 import { clearSelectedProject } from "../../../redux/slices/ProjectSlice";
 import { getProjectNasFileFolder } from "../../../helpers/nasPaths";
 import type { ProjectDataProps, UserDataProps } from "../../../types";
+import {
+  buildRecoveredFields,
+  fetchLatestCreateAnalysisResult,
+  isUnappliedAiDraft,
+} from "../multimediaProject/projectPhotoAnalysis";
+
+type RecoveredAnalysis = {
+  projectId: string;
+  fields: ReturnType<typeof buildRecoveredFields>;
+};
 
 type UseProjectDrawerProps = {
   user: UserDataProps | null;
@@ -56,6 +66,37 @@ export const useProjectDrawer = ({
     return () => window.removeEventListener("beforeunload", warn);
   }, [multimediaDraft]);
   const [discard, setDiscard] = useState<DiscardState>(NO_DISCARD);
+
+  // An AI draft reopened after its creation was interrupted (tab closed before
+  // saving) gets its form filled from the stored analysis; the user reviews and
+  // saves. Read-only until then, and never a session draft: closing keeps it.
+  const [recovered, setRecovered] = useState<RecoveredAnalysis | null>(null);
+  const editedProject = drawerOpen && isEditMode && !multimediaDraft ? project : null;
+  const recoverableId =
+    editedProject && isUnappliedAiDraft(editedProject) ? String(editedProject.id) : null;
+  useEffect(() => {
+    if (!recoverableId || !editedProject) return;
+    let cancelled = false;
+    fetchLatestCreateAnalysisResult(recoverableId)
+      .then((result) => {
+        if (cancelled || !result) return;
+        setRecovered({
+          projectId: recoverableId,
+          fields: buildRecoveredFields(editedProject, result),
+        });
+      })
+      .catch((error) => {
+        console.error("Error recuperando el análisis de IA del borrador:", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Fetch once per reopened project, not on every project object change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recoverableId]);
+  // Only while the project is still unapplied: once saved, its own fields win.
+  const activeRecovery =
+    recovered && recovered.projectId === recoverableId ? recovered : null;
 
   const handleOpenDrawer = () => {
     setIsEditMode(false);
@@ -141,6 +182,7 @@ export const useProjectDrawer = ({
       projectCollaborators: project.projectCollaborators,
       nas_folder: project.nas_folder,
       photo_storage: project.photo_storage,
+      ...activeRecovery?.fields,
     };
   };
 
@@ -186,6 +228,7 @@ export const useProjectDrawer = ({
       registerTranslationGuard,
       registerStoragePhotosGuard,
       initialData: isEditMode ? getFormData() : undefined,
+      recoveredAnalysis: Boolean(activeRecovery),
       onSubmit: handleProjectSubmit,
       loading,
       isEditMode,
