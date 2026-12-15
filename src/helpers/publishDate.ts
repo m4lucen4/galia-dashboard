@@ -1,13 +1,6 @@
 // Publication dates (S9). The user picks and reads dates in Europe/Madrid; the server stores the real
-// instant. Until the cutover n8n reads the old convention: Madrid wall-clock digits labelled "+00".
+// instant. The date input works with Madrid wall-clock digits labelled "+00".
 // This module owns the conversion between both worlds.
-
-/**
- * Cutover switch (S23): every client path to the Supabase publishing pipeline (publish-publication,
- * publication_targets, Madrid instants) is gated by it. Off by default: the app behaves as with n8n.
- */
-export const SOCIAL_PUBLISHING_EDGE_ENABLED =
-  import.meta.env.VITE_SOCIAL_PUBLISHING_EDGE === "true";
 
 export const PUBLISH_TIME_ZONE = "Europe/Madrid";
 

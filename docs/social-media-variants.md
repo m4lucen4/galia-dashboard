@@ -110,11 +110,10 @@ Both modules are plain TypeScript (no Deno or Node APIs) and run unchanged in Ed
 
 ## The switch (S18): `VITE_SOCIAL_MEDIA_VARIANTS`
 
-Client build variable read in `src/features/postPreview/helpers/socialMediaRules.ts`
-(`SOCIAL_MEDIA_VARIANTS_ENABLED`): only the exact value `true` turns it on. **Default: off** (unset).
-It is switched on at the cutover, when variants are actually published, by setting
-`VITE_SOCIAL_MEDIA_VARIANTS=true` in the build environment (Vercel) and redeploying. It is not
-listed in `.env.example` on purpose (out of scope for phase 3); this document is its reference.
+**Removed.** Variants went live with the Edge publishing cutover, which is now the only publishing
+path, so `SOCIAL_MEDIA_VARIANTS_ENABLED` in `src/features/postPreview/helpers/socialMediaRules.ts`
+is always `true` and `VITE_SOCIAL_MEDIA_VARIANTS` is no longer read. The table below is kept as
+history: only the "Switch on" column applies.
 
 | | Switch off (now) | Switch on (cutover) |
 |---|---|---|

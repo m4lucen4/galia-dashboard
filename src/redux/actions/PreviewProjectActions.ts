@@ -2,10 +2,8 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import {
   PreviewProjectDataProps,
   ProjectImageData,
-  SocialNetworksCheck,
   SupabaseError,
   UpdatePreviewProjectProps,
-  UpdateProjectPublishingProps,
 } from "../../types";
 import { supabase } from "../../helpers/supabase";
 import { removeAllPublicationVariantObjects } from "@/features/postPreview/services/publicationMediaVariants";
@@ -160,95 +158,6 @@ export const fetchPreviewProjectsByUserId = createAsyncThunk(
   }
 );
 
-export const updateProjectPublishing = createAsyncThunk(
-  "projectsPreview/updateProjectPublishing",
-  async (data: UpdateProjectPublishingProps, { rejectWithValue }) => {
-    try {
-      const { projectId, publishDate, checkSocialNetworks, publishNow } = data;
-
-      const updateData: {
-        publishDate?: string | null;
-        checkSocialNetworks?: SocialNetworksCheck;
-        state?: string;
-      } = {};
-
-      if (publishDate !== undefined) {
-        updateData.publishDate = publishDate === "" ? null : publishDate;
-      }
-
-      if (checkSocialNetworks !== undefined) {
-        updateData.checkSocialNetworks = checkSocialNetworks;
-      }
-
-      const hasPublishDate = publishDate && publishDate !== "";
-      const hasSocialNetworks =
-        checkSocialNetworks?.instagram || checkSocialNetworks?.linkedln;
-
-      if (hasPublishDate && hasSocialNetworks) {
-        updateData.state = "scheduled";
-      } else {
-        updateData.state = "preview";
-      }
-
-      const { data: updatedProject, error } = await supabase
-        .from("projectsPreview")
-        .update(updateData)
-        .eq("id", projectId)
-        .select()
-        .single();
-
-      if (error) {
-        return rejectWithValue({
-          message: `Error updating project publishing info: ${error.message}`,
-          status: error.code,
-        });
-      }
-
-      // Only trigger instant publication webhook if publishNow is explicitly true
-      if (publishNow === true) {
-        const webhookUrl = `${
-          import.meta.env.VITE_SUPABASE_FUNCTION_N8N_INSTANT_PUBLICATION
-        }?id=${projectId}`;
-
-        try {
-          const webhookResponse = await fetch(webhookUrl, {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-            },
-          });
-
-          if (!webhookResponse.ok) {
-            console.error(
-              "Error calling instant publication webhook:",
-              await webhookResponse.text()
-            );
-          }
-        } catch (webhookError) {
-          console.error(
-            "Failed to call instant publication workflow:",
-            webhookError
-          );
-        }
-      }
-
-      return {
-        project: updatedProject,
-        message: "Project publishing info updated successfully",
-      };
-    } catch (error: unknown) {
-      const appError: SupabaseError = {
-        message:
-          error instanceof Error
-            ? error.message
-            : "Error updating project publishing info",
-        status: 500,
-      };
-      return rejectWithValue(appError);
-    }
-  }
-);
-
 export const updatePreviewProject = createAsyncThunk(
   "projectsPreview/updateProject",
   async (data: UpdatePreviewProjectProps, { rejectWithValue }) => {
@@ -347,49 +256,6 @@ export const deletePreviewProject = createAsyncThunk(
           error instanceof Error
             ? error.message
             : "Error al eliminar el proyecto",
-        status: 500,
-      };
-      return rejectWithValue(appError);
-    }
-  }
-);
-
-export const resetProjectToPreview = createAsyncThunk(
-  "projectsPreview/resetProjectToPreview",
-  async (projectId: string, { rejectWithValue }) => {
-    try {
-      const updateData = {
-        state: "preview",
-        publishDate: null,
-        checkSocialNetworks: null,
-        instagramResult: null,
-        linkedlnResult: null,
-      };
-
-      const { data: updatedProject, error } = await supabase
-        .from("projectsPreview")
-        .update(updateData)
-        .eq("id", projectId)
-        .select()
-        .single();
-
-      if (error) {
-        return rejectWithValue({
-          message: `Error resetting project to preview: ${error.message}`,
-          status: error.code,
-        });
-      }
-
-      return {
-        project: updatedProject,
-        message: "Project reset to preview successfully",
-      };
-    } catch (error: unknown) {
-      const appError: SupabaseError = {
-        message:
-          error instanceof Error
-            ? error.message
-            : "Error resetting project to preview",
         status: 500,
       };
       return rejectWithValue(appError);

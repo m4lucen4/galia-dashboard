@@ -4,10 +4,8 @@ import {
   fetchPreviewProjectById,
   fetchPreviewProjects,
   fetchPreviewProjectsByUserId,
-  updateProjectPublishing,
   deletePreviewProject,
   updatePreviewProject,
-  resetProjectToPreview,
   updateMainVersion,
 } from "../actions/PreviewProjectActions";
 
@@ -17,10 +15,8 @@ interface ProjectState {
   previewProjectsFetchRequest: IRequest;
   previewProjectFetchByIdRequest: IRequest;
   previewProjectFetchByUserIdRequest: IRequest;
-  previewProjectUpdatePublishingRequest: IRequest;
   previewProjectDeleteRequest: IRequest;
   previewProjectUpdateRequest: IRequest;
-  previewProjectResetRequest: IRequest;
   previewProjectUpdateMainVersionRequest: IRequest;
 }
 
@@ -42,22 +38,12 @@ const initialState: ProjectState = {
     messages: "",
     ok: false,
   },
-  previewProjectUpdatePublishingRequest: {
-    inProgress: false,
-    messages: "",
-    ok: false,
-  },
   previewProjectDeleteRequest: {
     inProgress: false,
     messages: "",
     ok: false,
   },
   previewProjectUpdateRequest: {
-    inProgress: false,
-    messages: "",
-    ok: false,
-  },
-  previewProjectResetRequest: {
     inProgress: false,
     messages: "",
     ok: false,
@@ -166,44 +152,6 @@ const previewProjectSlice = createSlice({
         };
       });
     builder
-      .addCase(updateProjectPublishing.pending, (state) => {
-        state.previewProjectUpdatePublishingRequest = {
-          inProgress: true,
-          messages: "",
-          ok: false,
-        };
-      })
-      .addCase(updateProjectPublishing.fulfilled, (state, action) => {
-        const { projectId, publishDate, checkSocialNetworks } =
-          action.payload.project;
-        const projectIndex = state.projects.findIndex(
-          (project) => project.id === projectId
-        );
-        if (projectIndex !== -1) {
-          state.projects[projectIndex].publishDate = publishDate;
-          state.projects[projectIndex].checkSocialNetworks =
-            checkSocialNetworks;
-        }
-        state.previewProjectUpdatePublishingRequest = {
-          inProgress: false,
-          messages: "",
-          ok: true,
-        };
-      })
-      .addCase(updateProjectPublishing.rejected, (state, action) => {
-        const errorPayload = action.payload as SupabaseError | string;
-        const errorMessage =
-          typeof errorPayload === "string"
-            ? errorPayload
-            : errorPayload?.message || "Error desconocido";
-
-        state.previewProjectUpdatePublishingRequest = {
-          inProgress: false,
-          messages: errorMessage,
-          ok: false,
-        };
-      });
-    builder
       .addCase(deletePreviewProject.pending, (state) => {
         state.previewProjectDeleteRequest = {
           inProgress: true,
@@ -277,45 +225,6 @@ const previewProjectSlice = createSlice({
             : errorPayload?.message || "Error desconocido";
 
         state.previewProjectUpdateRequest = {
-          inProgress: false,
-          messages: errorMessage,
-          ok: false,
-        };
-      });
-    builder
-      .addCase(resetProjectToPreview.pending, (state) => {
-        state.previewProjectResetRequest = {
-          inProgress: true,
-          messages: "",
-          ok: false,
-        };
-      })
-      .addCase(resetProjectToPreview.fulfilled, (state, action) => {
-        const { id } = action.payload.project;
-        const projectIndex = state.projects.findIndex(
-          (project) => project.id === id
-        );
-        if (projectIndex !== -1) {
-          state.projects[projectIndex].state = "preview";
-          state.projects[projectIndex].publishDate = undefined;
-          state.projects[projectIndex].checkSocialNetworks = undefined;
-          state.projects[projectIndex].instagramResult = undefined;
-          state.projects[projectIndex].linkedlnResult = undefined;
-        }
-        state.previewProjectResetRequest = {
-          inProgress: false,
-          messages: "",
-          ok: true,
-        };
-      })
-      .addCase(resetProjectToPreview.rejected, (state, action) => {
-        const errorPayload = action.payload as SupabaseError | string;
-        const errorMessage =
-          typeof errorPayload === "string"
-            ? errorPayload
-            : errorPayload?.message || "Error desconocido";
-
-        state.previewProjectResetRequest = {
           inProgress: false,
           messages: errorMessage,
           ok: false,

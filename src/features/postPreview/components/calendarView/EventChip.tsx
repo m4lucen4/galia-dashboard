@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { PreviewProjectDataProps, PublicationTarget } from "../../../../types";
 import { getProjectStateInfo, truncateText } from "../../../../helpers";
-import { SOCIAL_PUBLISHING_EDGE_ENABLED } from "../../../../helpers/publishDate";
 import { FacebookIcon, InstagramIcon, LinkedInIcon } from "../../../../components/icons";
 import { NETWORK_ICONS } from "../networkIcons";
 import { formatTimeOnly } from "./calendarHelpers";
@@ -12,7 +11,7 @@ interface EventChipProps {
   project: PreviewProjectDataProps;
   onClick: () => void;
   maxTitleLength?: number;
-  /** Edge pipeline only: current targets of this publication. */
+  /** Current targets of this publication. */
   targets?: PublicationTarget[];
 }
 
@@ -25,7 +24,7 @@ export const EventChip: React.FC<EventChipProps> = ({
   const { t } = useTranslation();
   const { className } = getProjectStateInfo(project, targets);
   const time = formatTimeOnly(project.publishDate);
-  const shown = SOCIAL_PUBLISHING_EDGE_ENABLED ? visibleTargets(targets) : [];
+  const shown = visibleTargets(targets);
   // One entry per network with its phase, e.g. "Instagram: Publicado".
   const statuses = shown.map((target) => {
     const phase = targetPhase(target)!;

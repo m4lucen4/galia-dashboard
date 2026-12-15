@@ -2,7 +2,6 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/outline";
 import type { PublicationTarget } from "../../../../types";
-import { SOCIAL_PUBLISHING_EDGE_ENABLED } from "../../../../helpers/publishDate";
 import { visibleTargets } from "../../helpers/publicationTargets";
 import { PublicationTargetsStatus } from "../publicationStatus/PublicationTargetsStatus";
 
@@ -26,8 +25,8 @@ export const SocialMediaResults: React.FC<SocialMediaResultsProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  // Publications without targets (history, or the switch off) keep the legacy columns.
-  if (SOCIAL_PUBLISHING_EDGE_ENABLED && visibleTargets(targets).length > 0) {
+  // Publications without targets (history) keep the legacy columns.
+  if (visibleTargets(targets).length > 0) {
     return (
       <div className="px-5 pb-2">
         <PublicationTargetsStatus

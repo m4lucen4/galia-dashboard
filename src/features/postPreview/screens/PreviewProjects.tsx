@@ -24,9 +24,7 @@ import LinkedInPost from "../components//LinkedinPost";
 import FacebookPost from "../components/FacebookPost";
 import {
   fetchPreviewProjectById,
-  updateProjectPublishing,
   deletePreviewProject,
-  resetProjectToPreview,
 } from "../../../redux/actions/PreviewProjectActions";
 import { clearSelectedProject } from "../../../redux/slices/PreviewProjectSlice";
 import { fetchUserByUid } from "../../../redux/actions/UserActions";
@@ -38,10 +36,7 @@ import { PreviewProjectForm } from "../../../components/previewProjects/PreviewP
 import { Filters } from "../components/Filters";
 import { LoadingSpinner } from "../../../components/shared/ui/LoadingSpinner";
 import { DashboardPage } from "@/components/shared/ui/DashboardPage";
-import {
-  SOCIAL_PUBLISHING_EDGE_ENABLED,
-  instantToMadridWallClockLabel,
-} from "@/helpers/publishDate";
+import { instantToMadridWallClockLabel } from "@/helpers/publishDate";
 import { PublicationTargetsStatus } from "../components/publicationStatus/PublicationTargetsStatus";
 import { UnknownOutcomeDialog } from "../components/publicationStatus/UnknownOutcomeDialog";
 import { PublicationNotice } from "../components/publicationStatus/PublicationNotice";
@@ -72,7 +67,7 @@ export const PreviewProjects = () => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [publishDate, setPublishDate] = useState<string>("");
   const [hasDateValidationError, setHasDateValidationError] = useState(false);
-  // Only set with VITE_SOCIAL_MEDIA_VARIANTS on: why the image variants block the publication.
+  // Why the image variants block the publication.
   const [mediaBlockReason, setMediaBlockReason] = useState<string | null>(null);
   const [publishNow, setPublishNow] = useState(false);
   // Only set with VITE_SOCIAL_VIDEO on: the format that will be published in each network.
@@ -178,36 +173,26 @@ export const PreviewProjects = () => {
 
   const handleConfirmPublishAgain = () => {
     const selectedProject = getSelectedProject();
-    if (selectedProject && SOCIAL_PUBLISHING_EDGE_ENABLED) {
+    if (selectedProject) {
       // The Edge pipeline archives the targets and clears the legacy columns in one step.
       publicationActions.reset(selectedProject, {
         onSuccess: closeAlert,
         onError: closeAlert,
       });
-      return;
-    }
-    if (selectedProject) {
-      dispatch(resetProjectToPreview(selectedProject.id.toString()))
-        .unwrap()
-        .then(() => {
-          closeAlert();
-          fetchPreviewProjectsData();
-        });
     }
   };
 
   const fetchPreviewProjectsData = usePreviewProjectsData(user);
 
-  // Edge pipeline: per-network targets of the visible publications (one read + realtime).
-  const visibleProjects = !SOCIAL_PUBLISHING_EDGE_ENABLED
-    ? []
-    : (viewMode === "calendar"
-        ? filteredProjects
-        : sortPreviewProjects(filteredProjects).slice(
-            (currentPage - 1) * itemsPerPage,
-            currentPage * itemsPerPage,
-          )
-      ).filter(mayHaveTargets);
+  // Per-network targets of the visible publications (one read + realtime).
+  const visibleProjects = (
+    viewMode === "calendar"
+      ? filteredProjects
+      : sortPreviewProjects(filteredProjects).slice(
+          (currentPage - 1) * itemsPerPage,
+          currentPage * itemsPerPage,
+        )
+  ).filter(mayHaveTargets);
   const visibleIds = visibleProjects.map((visible) => String(visible.id));
   if (project && mayHaveTargets(project) && !visibleIds.includes(String(project.id))) {
     visibleIds.push(String(project.id));
@@ -280,13 +265,9 @@ export const PreviewProjects = () => {
 
   const handleOpenPublishConfig = (project: PreviewProjectDataProps) => {
     if (project.publishDate) {
-      // The date input works in Madrid wall-clock ("YYYY-MM-DD HH:mm:ss+00"). With the Edge pipeline
-      // the stored value is a real instant: show it in Europe/Madrid.
-      setPublishDate(
-        SOCIAL_PUBLISHING_EDGE_ENABLED
-          ? instantToMadridWallClockLabel(project.publishDate)
-          : project.publishDate,
-      );
+      // The date input works in Madrid wall-clock ("YYYY-MM-DD HH:mm:ss+00"); the stored value is a
+      // real instant: show it in Europe/Madrid.
+      setPublishDate(instantToMadridWallClockLabel(project.publishDate));
     } else {
       setPublishDate("");
     }
@@ -297,7 +278,7 @@ export const PreviewProjects = () => {
     setMediaBlockReason(null);
     setFormats({});
 
-    // Never carry the Instagram page token in browser state; the server fills it for n8n.
+    // Never carry the Instagram page token in browser state.
     const storedInstagram = project.checkSocialNetworks?.instagram;
     setSocialNetworks({
       instagram:
@@ -365,7 +346,7 @@ export const PreviewProjects = () => {
 
   const handlePublishProject = () => {
     const selectedProject = getSelectedProject();
-    if (selectedProject && SOCIAL_PUBLISHING_EDGE_ENABLED) {
+    if (selectedProject) {
       setPublishError(null);
       publicationActions.publish(
         {
@@ -379,26 +360,6 @@ export const PreviewProjects = () => {
         },
         { onSuccess: closeAlert, onError: setPublishError },
       );
-      return;
-    }
-    if (selectedProject) {
-      dispatch(
-        updateProjectPublishing({
-          projectId: selectedProject.id,
-          publishDate,
-          // The legacy n8n pipeline only knows Instagram and LinkedIn: keep its stored value unchanged.
-          checkSocialNetworks: {
-            instagram: socialNetworks.instagram,
-            linkedln: socialNetworks.linkedln,
-          },
-          publishNow,
-        }),
-      )
-        .unwrap()
-        .then(() => {
-          closeAlert();
-          fetchPreviewProjectsData();
-        });
     }
   };
 
@@ -432,12 +393,10 @@ export const PreviewProjects = () => {
         </div>
       </header>
 
-      {SOCIAL_PUBLISHING_EDGE_ENABLED && (
-        <PublicationNotice
-          notice={publicationActions.notice}
-          onDismiss={publicationActions.dismissNotice}
-        />
-      )}
+      <PublicationNotice
+        notice={publicationActions.notice}
+        onDismiss={publicationActions.dismissNotice}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-5">
         <Filters
@@ -541,8 +500,7 @@ export const PreviewProjects = () => {
             }
           />
         )}
-        {SOCIAL_PUBLISHING_EDGE_ENABLED &&
-          seeEditPreview &&
+        {seeEditPreview &&
           project &&
           visibleTargets(targetsByPreview[String(project.id)]).length > 0 && (
             <section
@@ -612,8 +570,7 @@ export const PreviewProjects = () => {
           onAccept={handlePublishProject}
           onCancel={closeAlert}
           disabledConfirmButton={
-            (SOCIAL_PUBLISHING_EDGE_ENABLED &&
-              publicationActions.isBusy(String(getSelectedProject()?.id))) ||
+            publicationActions.isBusy(String(getSelectedProject()?.id)) ||
             hasDateValidationError ||
             !!mediaBlockReason ||
             (!socialNetworks.instagram &&
@@ -672,7 +629,7 @@ export const PreviewProjects = () => {
         />
       )}
 
-      {SOCIAL_PUBLISHING_EDGE_ENABLED && publicationActions.acknowledgement && (
+      {publicationActions.acknowledgement && (
         <UnknownOutcomeDialog
           acknowledgement={publicationActions.acknowledgement}
           onCancel={publicationActions.cancelAcknowledgement}

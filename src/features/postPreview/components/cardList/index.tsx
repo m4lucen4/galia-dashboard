@@ -5,7 +5,6 @@ import { LockClosedIcon } from "@heroicons/react/24/outline";
 import { Button } from "../../../../components/shared/ui/Button";
 import { FacebookIcon, InstagramIcon, LinkedInIcon } from "../../../../components/icons";
 import { isDateInPast, truncateText } from "../../../../helpers";
-import { SOCIAL_PUBLISHING_EDGE_ENABLED } from "../../../../helpers/publishDate";
 import { useTranslation } from "react-i18next";
 import { PublishStatusMessage } from "./PublishStatusMessage";
 import { SocialMediaResults } from "./SocialMediaResults";
@@ -184,13 +183,11 @@ export const CardsList: React.FC<CardsListProps> = ({
                         secondary
                         onClick={() => handleOpenLinkedln(project)}
                       />
-                      {SOCIAL_PUBLISHING_EDGE_ENABLED && (
-                        <Button
-                          icon={<FacebookIcon />}
-                          secondary
-                          onClick={() => handleOpenFacebook(project)}
-                        />
-                      )}
+                      <Button
+                        icon={<FacebookIcon />}
+                        secondary
+                        onClick={() => handleOpenFacebook(project)}
+                      />
                     </div>
                     <Button
                       title={t("previewProjects.publish")}
@@ -265,13 +262,11 @@ export const CardsList: React.FC<CardsListProps> = ({
                           secondary
                           onClick={() => handleOpenLinkedln(project)}
                         />
-                        {SOCIAL_PUBLISHING_EDGE_ENABLED && (
-                          <Button
-                            icon={<FacebookIcon />}
-                            secondary
-                            onClick={() => handleOpenFacebook(project)}
-                          />
-                        )}
+                        <Button
+                          icon={<FacebookIcon />}
+                          secondary
+                          onClick={() => handleOpenFacebook(project)}
+                        />
                       </div>
                       <Button
                         title={t("previewProjects.publish")}

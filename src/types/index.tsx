@@ -119,7 +119,7 @@ export type InstagramPageInfo = {
   id: string;
   name: string;
   type: "BUSINESS";
-  // Legacy rows may carry it; new selections never do (a DB trigger fills it server-side for n8n).
+  // Legacy rows may carry it; new selections never do.
   accessToken?: string;
   facebookPageId?: string;
   facebookPageName?: string;
@@ -135,7 +135,7 @@ export type FacebookPageInfo = {
 export type SocialNetworksCheck = {
   linkedln?: boolean | LinkedInPageInfo;
   instagram?: boolean | InstagramPageInfo;
-  // Only used with the Edge pipeline (publication_targets); legacy n8n never receives it.
+  // Published through publication_targets.
   facebook?: boolean | FacebookPageInfo;
 };
 
@@ -236,13 +236,6 @@ export type PreviewProjectDataProps = {
   linkedlnResult?: string;
   versions?: PublishVersions[];
   instructions?: string;
-};
-
-export type UpdateProjectPublishingProps = {
-  projectId: string;
-  publishDate?: string;
-  checkSocialNetworks?: SocialNetworksCheck;
-  publishNow?: boolean;
 };
 
 export type UpdatePreviewProjectProps = {

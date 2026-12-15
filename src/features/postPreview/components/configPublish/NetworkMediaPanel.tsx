@@ -32,7 +32,7 @@ const PREFIX = "previewProjects.mediaChecks";
 interface NetworkMediaPanelProps {
   media: NetworkMedia;
   stats: TextStats;
-  /** VITE_SOCIAL_MEDIA_VARIANTS: shows the "Ajustar imágenes" step. */
+  /** Shows the "Ajustar imágenes" step (always on: see SOCIAL_MEDIA_VARIANTS_ENABLED). */
   variantsEnabled: boolean;
   onAdjust: () => void;
   /** "Reintentar" for one image: measure again and/or convert again. */
@@ -47,8 +47,8 @@ function issueMessage(
   row: MediaRow,
   variantsEnabled: boolean,
 ): string {
-  // Switch on: the copy is generated, so the message says what will happen. Switch off: n8n
-  // publishes the original untouched, so the message only says what the network would reject.
+  // Variants on: the copy is generated, so the message says what will happen. Variants off: the
+  // original is published untouched, so the message only says what the network would reject.
   const issues = variantsEnabled ? `${PREFIX}.issues` : `${PREFIX}.issuesReport`;
   const facts = row.facts;
   const ratio = facts ? ratioLabel(facts.width / facts.height, locale) : "";
