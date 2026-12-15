@@ -371,7 +371,7 @@ Also emitted by the publishers in their current form (kinds as in the source, `_
 
 ## Phase 5: entry function, read access, notices and cutover
 
-Server side of the new client (behind `VITE_SOCIAL_PUBLISHING_EDGE`, S23). Everything here is dormant until that switch is on: nothing in the current client calls it.
+Server side of the client (S23). The client switch `VITE_SOCIAL_PUBLISHING_EDGE` that gated it during the cutover has been removed: the client always uses this pipeline.
 
 ### Entry function `publish-publication`
 
@@ -450,5 +450,5 @@ Resend answers are classified: 2xx sent; **408, 429, 5xx, a network error or a m
 Applied by the cutover (T8), in this order, after n8n is stopped and `process-publication-targets` and `publish-publication` are deployed with their secrets:
 
 1. **`20261119000300_publish_date_real_instant.sql` (S9).** Converts `projectsPreview."publishDate"` of rows in state `scheduled` or `preview` with a non-null date and **no** `publication_targets` row from "Madrid wall-clock labelled +00" to the real instant: `(publishDate at time zone 'UTC')::timestamp at time zone 'Europe/Madrid'` (winter `10:00+00` becomes `09:00Z`, summer `10:00+00` becomes `08:00Z`; a non-existent spring-forward time moves forward one hour and an ambiguous autumn time resolves to the **first** occurrence, summer time CEST, like the client and n8n: `02:30` on the last Sunday of October becomes `00:30Z`, not `01:30Z`). Rows with targets already hold a real instant (written by `publication_targets_schedule`) and `published` rows keep their historical value. `publication_targets.run_at` needs no conversion: targets are only created from a real instant, and no target exists before the cutover besides tests. **Run it once**, right after n8n is stopped and **before** the client switch is turned on. Idempotent: each converted row is recorded in `private.publish_date_conversions` with its previous value (also the rollback record); a second run converts nothing.
-2. **Client switch on** (`VITE_SOCIAL_PUBLISHING_EDGE`).
+2. **Client switch on** (`VITE_SOCIAL_PUBLISHING_EDGE`; the switch was later removed and the client always uses the Edge pipeline).
 3. **`20261119000200_publication_targets_cron.sql`.** Cron job `publication-targets-worker` every minute (`* * * * *`) calling `process-publication-targets` through `pg_net` with the Vault secret `social_worker_secret` (reused, created only if missing) and the Vault secret `publication_worker_url` (created if missing), same pattern and guards as `20261118000400`. Overlapping runs are safe (leases with `SKIP LOCKED`). Rollback: `select cron.unschedule('publication-targets-worker');`.

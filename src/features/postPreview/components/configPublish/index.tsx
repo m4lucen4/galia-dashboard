@@ -38,7 +38,6 @@ import { resolveVideoPosition } from "../../helpers/videoPosition";
 import { publishedImages } from "../../helpers/publicationImages";
 import { usePublicationVideo } from "../../hooks/usePublicationVideo";
 import {
-  SOCIAL_PUBLISHING_EDGE_ENABLED,
   madridToday,
   madridWallClockToInstant,
 } from "../../../../helpers/publishDate";
@@ -56,7 +55,7 @@ interface ConfigPublishProps {
   onValidationChange?: (hasError: boolean) => void;
   onPublishNowChange?: (publishNow: boolean) => void;
   /**
-   * Only with VITE_SOCIAL_MEDIA_VARIANTS on: why the selected networks cannot be published yet
+   * Why the selected networks cannot be published yet
    * (images that need a crop, conversions pending...); null when nothing blocks.
    */
   onMediaBlockChange?: (reason: string | null) => void;
@@ -81,7 +80,7 @@ interface ConfigPublishProps {
   scheduledVideoPosition?: number | null;
 }
 
-// The target never carries a token: a DB trigger fills it server-side for n8n.
+// The target never carries a token.
 const toFacebookTarget = (page: FacebookPage): FacebookPageInfo => ({
   id: page.id,
   name: page.name,
@@ -126,7 +125,6 @@ export const ConfigPublish: React.FC<ConfigPublishProps> = ({
   const facebookPages = facebook.pages ?? [];
   const facebookHasScope = (facebook.scopes ?? []).includes(FACEBOOK_PUBLISH_SCOPE);
   const facebookUsable =
-    SOCIAL_PUBLISHING_EDGE_ENABLED &&
     facebook.isConnected &&
     facebookHasScope &&
     facebookPages.length > 0;
@@ -142,12 +140,8 @@ export const ConfigPublish: React.FC<ConfigPublishProps> = ({
 
   const [publishNow, setPublishNow] = useState(false);
 
-  const currentDate = useMemo(() => {
-    // With the Edge pipeline the user works in Europe/Madrid, whatever the browser's time zone is.
-    if (SOCIAL_PUBLISHING_EDGE_ENABLED) return madridToday();
-    const today = new Date();
-    return today.toISOString().split("T")[0];
-  }, []);
+  // The user works in Europe/Madrid, whatever the browser's time zone is.
+  const currentDate = useMemo(() => madridToday(), []);
 
   // Extract date portion from timestampz format for validation
   const publishDateOnly = useMemo(() => {
@@ -162,24 +156,9 @@ export const ConfigPublish: React.FC<ConfigPublishProps> = ({
     if (!publishDate || publishNow) return true; // Skip validation if publishNow is checked
 
     // The picked date and time are Madrid wall-clock: compare the real instant they stand for.
-    if (SOCIAL_PUBLISHING_EDGE_ENABLED) {
-      const selectedInstant = madridWallClockToInstant(publishDate);
-      if (!selectedInstant) return true;
-      return selectedInstant.getTime() >= Date.now() + 60 * 60 * 1000;
-    }
-
-    // Parse timestampz format: "YYYY-MM-DD HH:mm:ss+00"
-    const match = new RegExp(/^(\d{4})-(\d{2})-(\d{2})\s(\d{2}):(\d{2})/).exec(publishDate);
-    if (!match) return true; // If format doesn't match, skip validation
-
-    const [, year, month, day, hours, minutes] = match;
-    const selectedDateTime = new Date(
-      `${year}-${month}-${day}T${hours}:${minutes}:00Z`
-    );
-    const now = new Date();
-    const oneHourFromNow = new Date(now.getTime() + 60 * 60 * 1000); // Add 1 hour in milliseconds
-
-    return selectedDateTime >= oneHourFromNow;
+    const selectedInstant = madridWallClockToInstant(publishDate);
+    if (!selectedInstant) return true; // If format doesn't match, skip validation
+    return selectedInstant.getTime() >= Date.now() + 60 * 60 * 1000;
   }, [publishDate, publishNow]);
 
   const isDateValid = !!publishDateOnly && publishDateOnly >= currentDate;
@@ -593,33 +572,29 @@ export const ConfigPublish: React.FC<ConfigPublishProps> = ({
           )}
           {mediaActive.linkedin && renderFormatSelector("linkedin")}
           {project && mediaActive.linkedin && renderMediaPanel("linkedin")}
-          {SOCIAL_PUBLISHING_EDGE_ENABLED && (
-            <>
-              <CheckSocialNetwork
-                id="facebook"
-                network="facebook"
-                isConnected={facebookUsable}
-                isChecked={isFacebookChecked}
-                isDateValid={isDateValid}
-                publishDate={publishDate}
-                onChange={handleFacebookChange}
-                loading={isFetchingInstagramPages || isCheckingInstagram}
-                status={facebook.status}
-                statusReason={facebook.statusReason}
-                expiresAt={facebook.expiresAt}
-                unavailableHint={facebookHint}
-              />
-              {isFacebookChecked && facebookUsable && (
-                <FacebookSelectPage
-                  pages={facebookPages}
-                  selectedPageId={selectedFacebookId}
-                  onChange={handleFacebookPageChange}
-                />
-              )}
-              {mediaActive.facebook && renderFormatSelector("facebook")}
-              {project && mediaActive.facebook && renderMediaPanel("facebook")}
-            </>
+          <CheckSocialNetwork
+            id="facebook"
+            network="facebook"
+            isConnected={facebookUsable}
+            isChecked={isFacebookChecked}
+            isDateValid={isDateValid}
+            publishDate={publishDate}
+            onChange={handleFacebookChange}
+            loading={isFetchingInstagramPages || isCheckingInstagram}
+            status={facebook.status}
+            statusReason={facebook.statusReason}
+            expiresAt={facebook.expiresAt}
+            unavailableHint={facebookHint}
+          />
+          {isFacebookChecked && facebookUsable && (
+            <FacebookSelectPage
+              pages={facebookPages}
+              selectedPageId={selectedFacebookId}
+              onChange={handleFacebookPageChange}
+            />
           )}
+          {mediaActive.facebook && renderFormatSelector("facebook")}
+          {project && mediaActive.facebook && renderMediaPanel("facebook")}
         </div>
         {blockReason && (
           <p role="alert" className="mt-3 px-2 text-xs leading-relaxed text-amber-800">

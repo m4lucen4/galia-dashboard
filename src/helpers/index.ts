@@ -4,7 +4,6 @@ import {
   PublicationTarget,
 } from "../types";
 import {
-  SOCIAL_PUBLISHING_EDGE_ENABLED,
   formatInstantInMadrid,
   madridDayKeyOf,
   madridToday,
@@ -93,10 +92,8 @@ export const formatDateToDDMMYYYY = (dateString: string): string => {
 export const formatDateTimeToDisplay = (dateString: string): string => {
   try {
     // Publishing through the Edge pipeline stores real instants (S9): show them in Europe/Madrid.
-    if (SOCIAL_PUBLISHING_EDGE_ENABLED) {
-      const madrid = formatInstantInMadrid(dateString);
-      if (madrid) return madrid;
-    }
+    const madrid = formatInstantInMadrid(dateString);
+    if (madrid) return madrid;
     // Handle both formats:
     // - Timestampz: "YYYY-MM-DD HH:mm:ss+00"
     // - ISO: "YYYY-MM-DDTHH:mm:ss+00:00"
@@ -160,10 +157,8 @@ export const isDateInPast = (dateString: string | undefined): boolean => {
   if (!dateString) return false;
 
   // Real instants: compare the Madrid calendar day with today in Madrid.
-  if (SOCIAL_PUBLISHING_EDGE_ENABLED) {
-    const day = madridDayKeyOf(dateString);
-    if (day) return day <= madridToday();
-  }
+  const day = madridDayKeyOf(dateString);
+  if (day) return day <= madridToday();
 
   const publishDate = new Date(dateString);
   const today = new Date();
@@ -233,10 +228,8 @@ export const getProjectStateInfo = (
   const { instagramResult, linkedlnResult, state } = project;
 
   // With the Edge pipeline the per-network targets are the source of truth; publications without
-  // targets (history, or the switch off) keep using the legacy columns below.
-  const live = SOCIAL_PUBLISHING_EDGE_ENABLED
-    ? (targets ?? []).filter((target) => target.status !== "cancelled")
-    : [];
+  // targets (history) keep using the legacy columns below.
+  const live = (targets ?? []).filter((target) => target.status !== "cancelled");
   if (live.length > 0) {
     // Running, or due now and waiting for the worker to pick it up.
     const running = live.some(

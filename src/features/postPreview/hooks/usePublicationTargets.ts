@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PublicationTarget } from "@/types";
-import { SOCIAL_PUBLISHING_EDGE_ENABLED } from "@/helpers/publishDate";
 import {
   listPublicationTargets,
   subscribeToPublicationTargets,
@@ -30,7 +29,7 @@ export function usePublicationTargets(
   onTargetsChanged?: () => void,
 ) {
   const [targets, setTargets] = useState<TargetsByPreview>({});
-  const idsKey = SOCIAL_PUBLISHING_EDGE_ENABLED ? previewIds.join(",") : "";
+  const idsKey = previewIds.join(",");
   const targetsRef = useRef(targets);
   const onChangedRef = useRef(onTargetsChanged);
 

@@ -1,17 +1,12 @@
 # Publishing from the dashboard (client)
 
-User-facing behaviour of the publication screen when the cutover switch `VITE_SOCIAL_PUBLISHING_EDGE=true` is on. The server pipeline (targets, states, error codes) is in `docs/social-publishing.md`; the migration plan is in `odd/tasks/social-publishing-migration.md` (S1, S9, S11, S18, S23).
+User-facing behaviour of the publication screen. The server pipeline (targets, states, error codes) is in `docs/social-publishing.md`; the migration plan is in `odd/tasks/social-publishing-migration.md` (S1, S9, S11, S18, S23).
 
-## The switch
+## Publishing pipeline
 
-| `VITE_SOCIAL_PUBLISHING_EDGE` | Behaviour |
-|---|---|
-| not `true` (default) | Exactly as before: the publish configuration updates `projectsPreview` and, for "Publicar ahora", calls the n8n webhook. Dates, cards and calendar use the old display. |
-| `true` | Publishing goes through the Edge Function `publish-publication`; status comes from `publication_targets`; dates are real instants shown in Europe/Madrid. It also turns on the image adjuster (same as `VITE_SOCIAL_MEDIA_VARIANTS=true`). |
+Publishing always goes through the Edge Function `publish-publication`; status comes from `publication_targets`; dates are real instants shown in Europe/Madrid. The image adjuster is always on. Facebook Pages are part of this pipeline (task `odd/tasks/facebook-page-publishing.md`, T3; see "Facebook Pages").
 
-Facebook Pages are part of the Edge pipeline only (task `odd/tasks/facebook-page-publishing.md`, T3; see "Facebook Pages"): with the switch off the Facebook row of the publish configuration and the Facebook preview buttons do not exist.
-
-Turn it on only at the cutover, after n8n is stopped and the scheduled rows and `publishDate` have been converted (phase 6). A publication scheduled through the new pipeline gets legacy state `scheduled`, so n8n would publish it too while it is still live.
+The cutover switch `VITE_SOCIAL_PUBLISHING_EDGE` and the legacy n8n path (the `projectsPreview` update and the "Publicar ahora" n8n webhook) were removed once n8n was decommissioned. The variable is no longer read; `VITE_SOCIAL_MEDIA_VARIANTS` is not read either.
 
 ## Video formats (`VITE_SOCIAL_VIDEO`)
 
@@ -20,7 +15,7 @@ Task `odd/tasks/social-video-publishing.md` (T4; S2, S6, S7, S10; T7: S13; T6: S
 | `VITE_SOCIAL_VIDEO` | Behaviour |
 |---|---|
 | not `true` (default) | Exactly as before: no format selector, no video checks or previews, no `format` in the request to `publish-publication` (the server publishes `image`), no `video_id` lookups. |
-| `true` | Needs `VITE_SOCIAL_PUBLISHING_EDGE=true` too (formats only exist in the Edge pipeline; without it the switch stays off, `SOCIAL_VIDEO_ENABLED` in `helpers/socialVideo.ts`). Adds what follows. |
+| `true` | Adds what follows (`SOCIAL_VIDEO_ENABLED` in `helpers/socialVideo.ts`). |
 
 - **Format per network** (publish configuration, under each selected network):
 
@@ -52,7 +47,7 @@ Task `odd/tasks/social-video-publishing.md` (T4; S2, S6, S7, S10; T7: S13; T6: S
 
 ## Facebook Pages
 
-Task `odd/tasks/facebook-page-publishing.md` (T3; S3, S4, S5). Server side: "Facebook Pages" in `docs/social-publishing.md`; connection: `docs/social-connections.md`. Requires `VITE_SOCIAL_PUBLISHING_EDGE=true`; the video format additionally needs `VITE_SOCIAL_VIDEO=true`, like LinkedIn.
+Task `odd/tasks/facebook-page-publishing.md` (T3; S3, S4, S5). Server side: "Facebook Pages" in `docs/social-publishing.md`; connection: `docs/social-connections.md`. The video format needs `VITE_SOCIAL_VIDEO=true`, like LinkedIn.
 
 - **Facebook row** in "Configurar publicación", after Instagram and LinkedIn (`CheckSocialNetwork` with the Facebook icon). It is usable only when the facebook connection is active (`connected` / `expiring`), carries `pages_manage_posts` in its scopes and has at least one Page. Otherwise the checkbox is unavailable with a hint and the "Ir a Ajustes" link:
 
@@ -100,7 +95,7 @@ Every target error code in `docs/social-publishing.md` has a reason and a fix te
 
 | Area | Files |
 |---|---|
-| Switch and date helpers | `src/helpers/publishDate.ts` (`SOCIAL_PUBLISHING_EDGE_ENABLED`, `madridWallClockToIso`, `formatInstantInMadrid`, …) |
+| Date helpers | `src/helpers/publishDate.ts` (`madridWallClockToIso`, `formatInstantInMadrid`, …) |
 | Edge client and reads | `src/features/postPreview/services/publicationPublishing.ts` |
 | Targets state and realtime | `hooks/usePublicationTargets.ts`, `helpers/publicationTargets.ts` |
 | Actions (publish, retry, reset, acknowledgement) | `hooks/usePublicationActions.ts` |

@@ -4,7 +4,6 @@ import type {
   PublicationFormat,
   PublicationTarget,
 } from "@/types";
-import { SOCIAL_PUBLISHING_EDGE_ENABLED } from "@/helpers/publishDate";
 import { publishedImages } from "./publicationImages";
 import {
   INSTAGRAM_STORY_VIDEO,
@@ -16,12 +15,8 @@ import { SELECTOR_TEXTS, formatLabel } from "./socialVideoTexts";
  * Switch for the video formats (Instagram Reel and Stories, LinkedIn and Facebook video): format selector in the
  * publish configuration, video checks, video previews and the `format` sent per target. Off by
  * default: with it off the client behaves exactly as before and never sends a format.
- *
- * It needs the Edge pipeline (VITE_SOCIAL_PUBLISHING_EDGE): formats only exist in publish-publication,
- * so without it the switch stays off.
  */
-export const SOCIAL_VIDEO_ENABLED =
-  import.meta.env.VITE_SOCIAL_VIDEO === "true" && SOCIAL_PUBLISHING_EDGE_ENABLED;
+export const SOCIAL_VIDEO_ENABLED = import.meta.env.VITE_SOCIAL_VIDEO === "true";
 
 /** Chosen format per network; a missing entry means "use the default" (see resolveFormat). */
 export type NetworkFormats = Partial<Record<SocialNetwork, PublicationFormat>>;

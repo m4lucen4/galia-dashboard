@@ -14,7 +14,7 @@ import type {
 import { SOCIAL_VIDEO_ENABLED, type NetworkFormats } from "../helpers/socialVideo";
 
 // Client of the Edge Function publish-publication and of the publication_targets reads (S23).
-// Only used with VITE_SOCIAL_PUBLISHING_EDGE on. Nothing here carries or reads tokens.
+// Nothing here carries or reads tokens.
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const digits = /^\d{1,19}$/;

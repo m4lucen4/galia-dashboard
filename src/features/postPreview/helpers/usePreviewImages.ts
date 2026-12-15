@@ -18,8 +18,7 @@ export interface PreviewImage {
 /**
  * Images the preview of one network should show, in publish order: the network's
  * adjusted copy when one exists (same rule as the publish payload), else the original.
- * Variants are only used while VITE_SOCIAL_MEDIA_VARIANTS is on, because until the
- * cutover n8n publishes the originals.
+ * Variants are only used while SOCIAL_MEDIA_VARIANTS_ENABLED is on (always, since the cutover).
  */
 export function usePreviewImages(
   project: Pick<PreviewProjectDataProps, "id" | "image_data"> | null | undefined,

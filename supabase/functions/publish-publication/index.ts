@@ -1,11 +1,3 @@
-// Entry function of the new publishing pipeline (S23). POST only, the user's Supabase session
-// (Authorization: Bearer <JWT>) resolved through Supabase Auth /user, then service-role RPCs that decide
-// access and write. Actions: schedule, publishNow, retry, reset. Answers {targets} or
-// {code, message, retryable} (closed set, Spanish messages, never provider or database text).
-//
-// publishNow and retry wake process-publication-targets afterwards (fire and forget): the cron job is the
-// recovery path, so a failed wake never fails the request. Deployed with verify_jwt = false because the
-// handler validates identity itself; the new client calls it only behind VITE_SOCIAL_PUBLISHING_EDGE.
 import {
   corsHeaders, createEntryStore, type EntryRequest, EntryError, entryFailure, type Environment, jsonResponse,
   logEntryError, parseEntryRequest, readBoundedBody, validateTargets, wakePublicationWorker,
