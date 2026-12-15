@@ -442,6 +442,27 @@ const targetColumns = () =>
   (storyImageReadable ? ", story_image_url" : "") +
   (videoPositionReadable ? ", video_position" : "");
 
+/** Number of current published targets of one network among the given publications. */
+export async function countPublishedTargets(
+  previewIds: string[],
+  network: PublicationNetwork,
+): Promise<number> {
+  const ids = [...new Set(previewIds.map(String).filter((id) => digits.test(id)))];
+  let total = 0;
+  for (let start = 0; start < ids.length; start += QUERY_CHUNK) {
+    const { count, error } = await supabase
+      .from("publication_targets")
+      .select("id", { count: "exact", head: true })
+      .in("preview_id", ids.slice(start, start + QUERY_CHUNK))
+      .eq("network", network)
+      .eq("status", "published")
+      .is("archived_at", null);
+    if (error) throw new Error("publication_targets_read_failed");
+    total += count ?? 0;
+  }
+  return total;
+}
+
 /** Current targets (archived_at is null) of the given publications. One query for a normal page. */
 export async function listPublicationTargets(
   previewIds: string[],

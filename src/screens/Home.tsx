@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppSelector, useAppDispatch } from "../redux/hooks";
 import { RootState } from "../redux/store";
 
 import { useProjectsData } from "@/hooks/useProjectsData";
 import { usePreviewProjectsData } from "@/hooks/usePreviewProjectsData";
-import { InstagramIcon, LinkedInIcon } from "@/components/icons";
+import { FacebookIcon, InstagramIcon, LinkedInIcon } from "@/components/icons";
+import { countPublishedTargets } from "@/features/postPreview/services/publicationPublishing";
 import { fetchSubscription } from "../redux/actions/SubscriptionActions";
 import { FolderOpenIcon, PencilSquareIcon, MapPinIcon } from "@heroicons/react/24/outline";
 import { HomeStatsSection } from "@/features/home/components/HomeStatsSection";
@@ -99,6 +100,24 @@ export const Home = () => {
     };
   }, [previewProjects]);
 
+  // Facebook only publishes through publication_targets: it has no legacy result column.
+  const [facebookPublications, setFacebookPublications] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    const ids = (previewProjects ?? [])
+      .filter((publication) => publication.state === "published")
+      .map((publication) => String(publication.id));
+    countPublishedTargets(ids, "facebook")
+      .then((count) => active && setFacebookPublications(count))
+      .catch((error) => {
+        console.error("Error counting Facebook publications:", error);
+        if (active) setFacebookPublications(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [previewProjects]);
+
   useEffect(() => {
     fetchProjectsData();
     fetchPreviewProjectsData();
@@ -123,10 +142,11 @@ export const Home = () => {
         { label: "Proyectos en borrador", value: hasError ? "-" : projectsStats.draftProjects, icon: PencilSquareIcon, tone: "mint" },
         { label: "Publicados en guía de arquitectura", value: hasError ? "-" : projectsStats.publishedInGuide, icon: MapPinIcon, tone: "violet" },
       ]} />
-      <HomeStatsSection title="Tus publicaciones" description="El contenido que da visibilidad a tu estudio." items={[
+      <HomeStatsSection title="Tus publicaciones" description="El contenido que da visibilidad a tu estudio." columns={4} items={[
         { label: "Publicaciones en modo borrador", value: publicationsStats.draftPublications, icon: PencilSquareIcon, tone: "mint" },
         { label: "Publicaciones en Instagram", value: publicationsStats.instagramPublications, icon: InstagramIcon, tone: "violet" },
         { label: "Publicaciones en LinkedIn", value: publicationsStats.linkedinPublications, icon: LinkedInIcon, tone: "yellow" },
+        { label: "Publicaciones en Facebook", value: facebookPublications ?? "-", icon: FacebookIcon, tone: "mint" },
       ]} />
     </div>
   );
