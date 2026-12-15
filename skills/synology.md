@@ -176,7 +176,6 @@ Tamaños permitidos: `min` y `baja_ma`.
 |---|---|---|
 | `ProjectsForm` | `src/features/projects/components/ProjectsForm.tsx` | Contenedor del formulario, monta `NasFilesModal` |
 | `NasFilesModal` | `src/features/projects/components/NasFilesModal.tsx` | Modal de gestión de archivos NAS (upload, delete, analizar) |
-| `NasFilesSection` | `src/features/projects/components/NasFilesSection.tsx` | Versión inline sin procesado (legacy, sin uso en flujo principal) |
 | `usePhotoProcessor` | `src/features/projects/hooks/usePhotoProcessor.ts` | Hook que gestiona llamadas al Photo Processor y polling de estado |
 | `NasActions` | `src/redux/actions/NasActions.ts` | Thunks para todas las llamadas al NAS Proxy |
 | `ProjectPhotoActions` | `src/redux/actions/ProjectPhotoActions.ts` | Thunks para INSERT/DELETE en tabla `project_photos` de Supabase |

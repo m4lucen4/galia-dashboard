@@ -94,11 +94,6 @@ export const UserSearchSelector: React.FC<UserSearchSelectorProps> = ({
                   {user.company && (
                     <span className="mt-1 block text-xs text-[#010000]/65">{user.company}</span>
                   )}
-                  {user.folder_nas && (
-                    <span className="mt-1 block break-all font-mono text-xs text-[#010000]/65">
-                      Carpeta NAS: {user.folder_nas}
-                    </span>
-                  )}
                 </span>
                 {selectedUser === user.uid && (
                   <span className="shrink-0">

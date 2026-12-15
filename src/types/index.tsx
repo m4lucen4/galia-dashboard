@@ -89,8 +89,6 @@ export type ProjectDataProps = {
   state: string;
   description: string;
   keywords?: string;
-  requiredAI?: boolean;
-  prompt?: string;
   weblink?: string;
   image_data?: ProjectImageData[];
   publications?: number;
