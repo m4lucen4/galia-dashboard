@@ -30,7 +30,7 @@ export function getInitials(firstName: string, lastName: string): string {
 
 export type CreateProjectProps = Omit<
   ProjectDataProps,
-  "id" | "created_at" | "updated_at" | "requiredAI" | "prompt" | "publications"
+  "id" | "created_at" | "updated_at" | "publications"
 > & {
   images?: File[];
 };

@@ -37,10 +37,14 @@ const ensureCollaboratorIds = (
   });
 };
 
-// Legacy read fields must not leak back through initial data or stale form state.
+// Legacy columns (`requiredAI`, `prompt`) still arrive from `select *` reads and
+// must not leak back through initial data or stale form state.
 const omitGenerationSettings = (
   data: CreateProjectProps &
-    Partial<Pick<ProjectDataProps, "requiredAI" | "prompt" | "publications">>,
+    Partial<Pick<ProjectDataProps, "publications">> & {
+      requiredAI?: unknown;
+      prompt?: unknown;
+    },
 ): CreateProjectProps => {
   const projectData = { ...data };
   delete projectData.requiredAI;
