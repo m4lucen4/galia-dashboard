@@ -19,13 +19,11 @@ import { isRunning, type TargetsByPreview } from "../../helpers/publicationTarge
 
 interface CardsListProps {
   projects: PreviewProjectDataProps[];
-  openMenuId: string | null;
   currentPage: number;
   viewMode: "grid" | "list";
   itemsPerPage: number;
   onPageChange: (page: number) => void;
   onItemsPerPageChange: (itemsPerPage: number) => void;
-  handleToggleMenu: (projectId: string) => void;
   handleEditPreview: (project: PreviewProjectDataProps) => void;
   handleDeletePreview: (project: PreviewProjectDataProps) => void;
   canDeletePreview: (project: PreviewProjectDataProps) => boolean;
@@ -43,13 +41,11 @@ interface CardsListProps {
 
 export const CardsList: React.FC<CardsListProps> = ({
   projects,
-  openMenuId,
   currentPage,
   viewMode,
   itemsPerPage,
   onPageChange,
   onItemsPerPageChange,
-  handleToggleMenu,
   handleEditPreview,
   handleDeletePreview,
   canDeletePreview,
@@ -159,8 +155,6 @@ export const CardsList: React.FC<CardsListProps> = ({
                     </h4>
                     <ProjectMenu
                       project={project}
-                      isOpen={openMenuId === project.id}
-                      onToggleMenu={handleToggleMenu}
                       onEditPreview={handleEditPreview}
                       onDeletePreview={handleDeletePreview}
                       canDelete={canDeletePreview(project)}
@@ -236,8 +230,6 @@ export const CardsList: React.FC<CardsListProps> = ({
                     </h4>
                     <ProjectMenu
                       project={project}
-                      isOpen={openMenuId === project.id}
-                      onToggleMenu={handleToggleMenu}
                       onEditPreview={handleEditPreview}
                       onDeletePreview={handleDeletePreview}
                       canDelete={canDeletePreview(project)}

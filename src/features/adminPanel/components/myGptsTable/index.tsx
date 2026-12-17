@@ -12,8 +12,8 @@ import { PromptsProps } from "../../../../types";
 import { LoadingSpinner } from "../../../../components/shared/ui/LoadingSpinner";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks";
 import { PillButton } from "@/components/shared/ui/PillButton";
-import { EllipsisVerticalIcon, PlusIcon } from "@heroicons/react/24/outline";
-import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
+import { PlusIcon } from "@heroicons/react/24/outline";
+import { ActionMenu, ActionMenuItem } from "@/components/shared/ui/ActionMenu";
 import { useTranslation } from "react-i18next";
 import {
   fetchPrompts,
@@ -204,39 +204,14 @@ export const MyGptsTable = () => {
       cell: (props) => {
         const prompt = props.row.original;
         return (
-          <Menu>
-            <MenuButton
-              type="button"
-              aria-label={t("admin.actions")}
-              className="inline-flex size-11 items-center justify-center rounded-full border border-[#010000]/25 text-[#010000] hover:bg-[#FBEA71] data-open:bg-[#FBEA71] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#010000]"
-            >
-              <EllipsisVerticalIcon className="size-5" aria-hidden="true" />
-            </MenuButton>
-            <MenuItems
-              anchor="bottom end"
-              portal
-              className="z-50 w-48 rounded-2xl border border-[#010000]/15 bg-[#F4F7F3] p-1.5 font-['Hanken_Grotesk',system-ui,sans-serif] text-sm text-[#010000] shadow-lg [--anchor-gap:8px] focus:outline-none"
-            >
-              <MenuItem>
-                <button
-                  type="button"
-                  className="block w-full rounded-xl px-4 py-2 text-left data-focus:bg-[#FBEA71]"
-                  onClick={() => handleEditPrompt(prompt)}
-                >
-                  {t("admin.editPrompt")}
-                </button>
-              </MenuItem>
-              <MenuItem>
-                <button
-                  type="button"
-                  className="block w-full rounded-xl px-4 py-2 text-left text-red-600 data-focus:bg-[#FBEA71]"
-                  onClick={() => handleDeletePrompt(prompt)}
-                >
-                  {t("admin.deletePrompt")}
-                </button>
-              </MenuItem>
-            </MenuItems>
-          </Menu>
+          <ActionMenu label={t("admin.actions")}>
+            <ActionMenuItem onClick={() => handleEditPrompt(prompt)}>
+              {t("admin.editPrompt")}
+            </ActionMenuItem>
+            <ActionMenuItem tone="danger" onClick={() => handleDeletePrompt(prompt)}>
+              {t("admin.deletePrompt")}
+            </ActionMenuItem>
+          </ActionMenu>
         );
       },
     }),

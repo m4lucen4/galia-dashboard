@@ -537,6 +537,7 @@
     "maxImagesError": "El nombre màxim d'imatges és de",
     "deleteTitle": "Eliminar Projecte",
     "deleteDescription": "Estàs segur que vols eliminar aquest projecte? Aquesta acció no es pot desfer.",
+    "deleteDescriptionNamed": "Estàs segur que vols eliminar el projecte «<strong>{{title}}</strong>»? Aquesta acció no es pot desfer.",
     "pending": "Pendent",
     "published": "Publicat",
     "extraInfoPublished": "Publicat a guiadearquitectura.com",

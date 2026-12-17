@@ -24,7 +24,7 @@ import { PublicationGenerationModal } from "../components/PublicationGenerationM
 import { isActive } from "../services/publicationGeneration";
 import type { GenerationConfiguration } from "../types/publicationGeneration";
 import { useNavigate } from "react-router-dom";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { ProjectsForm } from "../components/ProjectsForm";
 import { UserSearchSelector } from "../components/UserSearchSelector";
 import { CreateFromMultimediaModal } from "../multimediaProject/CreateFromMultimediaModal";
@@ -52,6 +52,7 @@ export const Projects = () => {
     null,
   );
   const [pendingNasFolder, setPendingNasFolder] = useState<string | null>(null);
+  const [pendingDeleteTitle, setPendingDeleteTitle] = useState("");
   const [showLaunchModal, setShowLaunchModal] = useState(false);
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -109,6 +110,7 @@ export const Projects = () => {
     const proj = projects.find((p) => String(p.id) === projectId);
     const nasFolder = proj ? getProjectNasBaseFolder(proj, user) : null;
     setSelectedProjectId(projectId);
+    setPendingDeleteTitle(proj?.title ?? "");
     setPendingNasFolder(nasFolder);
     setShowDeleteModal(true);
   };
@@ -302,7 +304,19 @@ export const Projects = () => {
       {showDeleteModal && (
         <Alert
           title={t("projects.deleteTitle")}
-          description={t("projects.deleteDescription")}
+          description={
+            pendingDeleteTitle ? (
+              <Trans
+                i18nKey="projects.deleteDescriptionNamed"
+                values={{ title: pendingDeleteTitle }}
+                components={{
+                  strong: <strong className="font-semibold text-[#010000]" />,
+                }}
+              />
+            ) : (
+              t("projects.deleteDescription")
+            )
+          }
           onAccept={handleConfirmDelete}
           onCancel={() => setShowDeleteModal(false)}
         />

@@ -13,7 +13,7 @@ import "@/features/newWeb/fonts.css";
 
 interface AlertProps {
   title: string;
-  description: string;
+  description: React.ReactNode;
   onAccept?: () => void;
   onCancel?: () => void;
   children?: React.ReactNode;

@@ -64,7 +64,6 @@ export const PreviewProjects = () => {
   const [seeFacebook, setSeeFacebook] = useState(false);
   const [seeEditPreview, setEditSeePreview] = useState(false);
   const [isReadOnlyPreview, setIsReadOnlyPreview] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [publishDate, setPublishDate] = useState<string>("");
   const [hasDateValidationError, setHasDateValidationError] = useState(false);
   // Why the image variants block the publication.
@@ -118,21 +117,12 @@ export const PreviewProjects = () => {
     setCurrentPage(1);
   };
 
-  const handleToggleMenu = (projectId: string) => {
-    if (openMenuId === projectId) {
-      setOpenMenuId(null);
-    } else {
-      setOpenMenuId(projectId);
-    }
-  };
-
   const handleEditPreview = (project: PreviewProjectDataProps) => {
     dispatch(clearSelectedProject());
     dispatch(fetchPreviewProjectById(project.id));
     setIsReadOnlyPreview(false);
     setEditSeePreview(true);
     setDrawerOpen(true);
-    setOpenMenuId(null);
   };
 
   const handleViewProjectDetails = (project: PreviewProjectDataProps) => {
@@ -141,7 +131,6 @@ export const PreviewProjects = () => {
     setIsReadOnlyPreview(project.state !== "preview");
     setEditSeePreview(true);
     setDrawerOpen(true);
-    setOpenMenuId(null);
   };
 
   // Listing an assigned parent's drafts does not grant new delete controls.
@@ -151,7 +140,6 @@ export const PreviewProjects = () => {
   const handleDeletePreview = (project: PreviewProjectDataProps) => {
     if (!canDeletePreview(project)) return;
     openAlert("delete", project);
-    setOpenMenuId(null);
   };
 
   const handleConfirmDelete = () => {
@@ -168,7 +156,6 @@ export const PreviewProjects = () => {
 
   const handlePublishAgain = (project: PreviewProjectDataProps) => {
     openAlert("publishAgain", project);
-    setOpenMenuId(null);
   };
 
   const handleConfirmPublishAgain = () => {
@@ -540,13 +527,11 @@ export const PreviewProjects = () => {
       ) : (
         <CardsList
           projects={filteredProjects}
-          openMenuId={openMenuId}
           currentPage={currentPage}
           viewMode={viewMode}
           itemsPerPage={itemsPerPage}
           onPageChange={handlePageChange}
           onItemsPerPageChange={handleItemsPerPageChange}
-          handleToggleMenu={handleToggleMenu}
           handleEditPreview={handleEditPreview}
           handleDeletePreview={handleDeletePreview}
           canDeletePreview={canDeletePreview}

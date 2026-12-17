@@ -48,7 +48,6 @@ export const ProjectsTable = ({
     pageIndex: 0,
     pageSize: 10,
   });
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const dispatch = useAppDispatch();
 
   useEffect(() => {
@@ -76,39 +75,26 @@ export const ProjectsTable = ({
     });
   }, [isLoading, pagination.pageSize, projects.length]);
 
-  const handleToggleMenu = (projectId: string) => {
-    if (openMenuId === projectId) {
-      setOpenMenuId(null);
-    } else {
-      setOpenMenuId(projectId);
-    }
-  };
-
   // Adapt row actions to project identifiers.
   const handleRecoveryProject = (project: ProjectDataProps) => {
     onRecoveryProject(project.id);
-    setOpenMenuId(null);
   };
 
   const handleLaunchProject = (project: ProjectDataProps) => {
     onLaunchProject(project.id);
-    setOpenMenuId(null);
   };
 
   const handleDeleteProject = (project: ProjectDataProps) => {
     onDeleteProject(project.id);
-    setOpenMenuId(null);
   };
 
   const handleAssignProject = (project: ProjectDataProps) => {
     onAssignProject(project.id);
-    setOpenMenuId(null);
   };
 
   const handleEditProject = (project: ProjectDataProps) => {
     dispatch(fetchProjectById(project.id));
     onEditProject();
-    setOpenMenuId(null);
   };
 
   const columnHelper = createColumnHelper<ProjectDataProps>();
@@ -223,8 +209,6 @@ export const ProjectsTable = ({
             <ActionButtons
               currentUser={currentUser}
               project={project}
-              isOpen={openMenuId === project.id}
-              onToggleMenu={handleToggleMenu}
               onRecoveryProject={handleRecoveryProject}
               onLaunchProject={handleLaunchProject}
               onEditProject={handleEditProject}

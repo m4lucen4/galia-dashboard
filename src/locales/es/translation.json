@@ -539,6 +539,7 @@
     "maxImagesError": "El número máximo de imágenes es de",
     "deleteTitle": "Eliminar Proyecto",
     "deleteDescription": "¿Estás seguro de que deseas eliminar este proyecto? Esta acción no se puede deshacer.",
+    "deleteDescriptionNamed": "¿Estás seguro de que deseas eliminar el proyecto «<strong>{{title}}</strong>»? Esta acción no se puede deshacer.",
     "pending": "Pendiente",
     "published": "Publicado",
     "extraInfoPublished": "Publicado en guiadearquitectura.com",
